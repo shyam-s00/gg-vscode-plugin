@@ -7,7 +7,9 @@ body {
 .header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
 .status-dot { width: 10px; height: 10px; border-radius: 50%; background: #888; flex-shrink: 0; }
 .status-dot.status-running { background: #3fb950; }
+.status-dot.status-stopping { background: #d29922; }
 .status-dot.status-finished { background: #58a6ff; }
+.status-dot.status-stopped { background: #58a6ff; }
 .status-dot.status-interrupted { background: #d29922; }
 .status-dot.status-error { background: #f85149; }
 #statusText { font-weight: 600; }

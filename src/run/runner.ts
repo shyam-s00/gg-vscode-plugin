@@ -4,10 +4,17 @@ import { ChildProcess, spawn } from 'child_process';
 // Public types
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** A `gg --headless --reporter json` NDJSON heartbeat line. All fields besides `time`/`event` are optional. */
+/**
+ * A `gg --headless --reporter json` NDJSON line. All fields besides `time`/`event` are optional.
+ *
+ * gg's non-heartbeat events (`ack`, `mark`, `error`, `stopped`, ...) are
+ * serialized from the same struct, so they also carry zeroed metric fields
+ * (`target_rps: 0`, `stage: 0`, ...). Consumers must only read metrics from
+ * `heartbeat` (and final totals from `stopped`/`finished`).
+ */
 export interface HeartbeatPayload {
   time: string;
-  event: 'started' | 'heartbeat' | 'finished' | 'interrupted' | 'snap' | 'error';
+  event: 'started' | 'heartbeat' | 'finished' | 'interrupted' | 'snap' | 'error' | 'ack' | 'mark' | 'stopped';
   stage?: number;
   total_stages?: number;
   stages?: HeartbeatStageInfo[];
@@ -23,6 +30,56 @@ export interface HeartbeatPayload {
   p95_ms?: number;
   p99_ms?: number;
   message?: string;
+
+  // ── Live Control Protocol (gg v1.3+) ──────────────────────────────────────
+  /** `started` only. Absent on pre-1.3 binaries. */
+  protocol_version?: number;
+  /**
+   * `started` only. `undefined` = pre-1.3 binary; `[]` = `--control none`.
+   * The distinction is meaningful — never default this to `[]`.
+   */
+  capabilities?: string[];
+  /** Cumulative bias: on every `heartbeat` (`0` is real) and on bias `ack`. `undefined` ≠ `0`. */
+  bias?: number;
+  /** Echo of the command's `id` on `ack` / `mark` / command `error`. */
+  id?: string;
+  /** Which command an `ack` / command `error` refers to. Not set on `mark`. */
+  command?: string;
+  /** `mark` only. */
+  label?: string;
+  /** `mark` only: seconds since run start on gg's clock. (`ack` carries no timestamp.) */
+  elapsed_s?: number;
+  /** `error` only, and only for command errors: `parse_error` | `unknown_command` | `invalid_argument` (may grow). Fatal errors have none. */
+  reason?: string;
+}
+
+/** Capability strings advertised in `started.capabilities`. */
+export const CONTROL_CAPABILITY = {
+  bias: 'control.bias',
+  mark: 'control.mark',
+  stop: 'control.stop',
+} as const;
+
+/** True for an LCP command error (`error` with a `reason`) — the run keeps going. */
+export function isCommandError(payload: HeartbeatPayload): boolean {
+  return payload.event === 'error' && typeof payload.reason === 'string' && payload.reason.length > 0;
+}
+
+/**
+ * True when the stream is over: `finished`, `stopped`, or a *fatal* `error`
+ * (no `reason`). `interrupted` is not terminal on its own — gg follows it
+ * with `finished`.
+ */
+export function isTerminal(payload: HeartbeatPayload): boolean {
+  switch (payload.event) {
+    case 'finished':
+    case 'stopped':
+      return true;
+    case 'error':
+      return !isCommandError(payload);
+    default:
+      return false;
+  }
 }
 
 export interface HeartbeatStageInfo {

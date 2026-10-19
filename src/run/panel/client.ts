@@ -24,6 +24,8 @@ window.addEventListener('message', (event: MessageEvent<{ type?: string; state?:
 function statusLabel(s: RunPanelState): string {
   switch (s.status) {
     case 'running': return 'RUNNING';
+    case 'stopping': return 'STOPPING';
+    case 'stopped': return 'STOPPED';
     case 'finished': return 'FINISHED';
     case 'interrupted': return 'INTERRUPTED';
     case 'error': return 'ERROR';

@@ -1,18 +1,45 @@
 import * as vscode from 'vscode';
 
 import { getNonce, readTemplate, resolveAssetUris } from '../../webview/webviewAssets';
+import { isCommandError } from '../runner';
 import type { GgRunner, HeartbeatPayload, HeartbeatStageInfo, RunExitInfo } from '../runner';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Public types
 // ─────────────────────────────────────────────────────────────────────────────
 
-export type RunStatus = 'idle' | 'running' | 'finished' | 'interrupted' | 'error';
+/**
+ * `stopping` = a stop was requested and the process is still winding down;
+ * `stopped` = gg ended the run via a clean `stop` command (terminal, like `finished`).
+ */
+export type RunStatus = 'idle' | 'running' | 'stopping' | 'stopped' | 'finished' | 'interrupted' | 'error';
+
+/**
+ * Where a user-requested stop currently is (only set while `status` is `stopping`):
+ *  - `awaitingAck`: `stop` sent, waiting for gg's immediate ack.
+ *  - `finalizing`: gg acked; it is flushing the snapshot (never auto-killed).
+ *  - `signalled`: fell back to signals (legacy binary, missing ack, or dead stdin); next click force-kills.
+ */
+export type StopPhase = 'awaitingAck' | 'finalizing' | 'signalled';
 
 export interface ChartPoint {
   elapsedSec: number;
   actualRps: number;
   targetRps: number;
+}
+
+/** A `mark` event: `elapsedSec` is on gg's run clock. */
+export interface RunMark {
+  label: string;
+  elapsedSec: number;
+}
+
+/** An applied bias change. `elapsedSec` is the panel's run clock at ack arrival (bias acks carry no timestamp). */
+export interface RunBiasEvent {
+  amount: number;
+  /** gg's cumulative bias after this change. */
+  cumulative: number;
+  elapsedSec: number;
 }
 
 export interface RunPanelState {
@@ -35,6 +62,24 @@ export interface RunPanelState {
   p99?: number;
   points: ChartPoint[];
   stderrTail?: string[];
+
+  // ── Live Control Protocol ──────────────────────────────────────────────────
+  /** Cumulative bias as displayed (gg's acked value plus any in-flight deltas). `undefined` before the first sample. */
+  bias?: number;
+  /**
+   * Control capabilities from the `started` handshake. `undefined` = no
+   * handshake yet or a pre-1.3 binary; `[]` = `--control none`. Never default to `[]`.
+   */
+  capabilities?: string[];
+  /** True when `started` carried no `capabilities` at all (pre-1.3 binary): show the upgrade banner, stay read-only. */
+  legacyMode?: boolean;
+  /** Installed gg version text for the banner (display only — never gates a control). */
+  installedVersion?: string;
+  stopPhase?: StopPhase;
+  /** Transient note for the last LCP command error (the run keeps going). */
+  controlNote?: string;
+  marks: RunMark[];
+  biasEvents: RunBiasEvent[];
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -44,16 +89,35 @@ export interface RunPanelState {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export function createEmptyState(): RunPanelState {
-  return { status: 'idle', stages: [], points: [] };
+  return { status: 'idle', stages: [], points: [], marks: [], biasEvents: [] };
 }
 
-/** Applies one `gg --headless --reporter json` heartbeat to produce the next state. */
+/** Seconds on the panel's run clock (starts at the `started` event, so it ≈ gg's `elapsed_s`). */
+function runClockSec(state: RunPanelState, now: number): number {
+  return state.startedAtMs !== undefined ? Math.max(0, (now - state.startedAtMs) / 1000) : 0;
+}
+
+/** True while the process is still producing events for this run. */
+function isLive(state: RunPanelState): boolean {
+  return state.status === 'running' || state.status === 'stopping';
+}
+
+/**
+ * Applies one `gg --headless --reporter json` event to produce the next state.
+ *
+ * Only `heartbeat` events are metric samples: gg serializes `ack`, `mark`,
+ * `error`, … from the same struct, so they carry zeroed `target_rps`/`stage`/…
+ * that must never reach the chart or cards. `stopped` is the one non-heartbeat
+ * event whose totals are real (final stats).
+ */
 export function applyHeartbeat(state: RunPanelState, payload: HeartbeatPayload, now: number = Date.now()): RunPanelState {
   switch (payload.event) {
     case 'started': {
       const stages = payload.stages ?? [];
       return {
         ...createEmptyState(),
+        // Not part of the run itself — survives the reset.
+        installedVersion: state.installedVersion,
         status: 'running',
         profile: payload.profile,
         message: payload.message,
@@ -63,10 +127,14 @@ export function applyHeartbeat(state: RunPanelState, payload: HeartbeatPayload, 
           ? stages.reduce((sum, s) => sum + (s.duration_seconds ?? 0), 0)
           : undefined,
         startedAtMs: now,
+        // Handshake: absent `capabilities` = pre-1.3 binary; `[]` = `--control none`.
+        capabilities: payload.capabilities,
+        legacyMode: payload.capabilities === undefined,
+        bias: payload.capabilities === undefined ? undefined : 0,
       };
     }
     case 'heartbeat': {
-      const elapsedSec = state.startedAtMs !== undefined ? (now - state.startedAtMs) / 1000 : 0;
+      const elapsedSec = runClockSec(state, now);
       return {
         ...state,
         currentStage: payload.stage,
@@ -77,18 +145,81 @@ export function applyHeartbeat(state: RunPanelState, payload: HeartbeatPayload, 
         p50: payload.p50_ms,
         p95: payload.p95_ms,
         p99: payload.p99_ms,
+        // gg's cumulative value always wins over anything displayed optimistically.
+        bias: payload.bias ?? state.bias,
         points: [
           ...state.points,
           { elapsedSec, actualRps: payload.actual_rps ?? 0, targetRps: payload.target_rps ?? 0 },
         ],
       };
     }
-    case 'finished':
-      return { ...state, status: 'finished', message: payload.message };
+    case 'ack': {
+      if (!isLive(state)) {
+        return state;
+      }
+      if (payload.command === 'stop') {
+        // gg acks before doing any work; from here it is flushing the snapshot.
+        return { ...state, status: 'stopping', stopPhase: 'finalizing', controlNote: undefined };
+      }
+      if (payload.command === 'bias' && typeof payload.bias === 'number') {
+        // The ack carries only the new cumulative value; the applied delta is the difference.
+        const previous = state.biasEvents.length ? state.biasEvents[state.biasEvents.length - 1].cumulative : 0;
+        return {
+          ...state,
+          bias: payload.bias,
+          controlNote: undefined,
+          biasEvents: [
+            ...state.biasEvents,
+            { amount: payload.bias - previous, cumulative: payload.bias, elapsedSec: runClockSec(state, now) },
+          ],
+        };
+      }
+      return state;
+    }
+    case 'mark': {
+      if (!isLive(state) || typeof payload.label !== 'string') {
+        return state;
+      }
+      return {
+        ...state,
+        controlNote: undefined,
+        marks: [...state.marks, { label: payload.label, elapsedSec: payload.elapsed_s ?? runClockSec(state, now) }],
+      };
+    }
+    case 'finished': {
+      // `finished` follows `interrupted` / `stopped` on some paths — don't flip those back.
+      const keep = state.status === 'interrupted' || state.status === 'stopped';
+      return {
+        ...state,
+        status: keep ? state.status : 'finished',
+        message: payload.message ?? state.message,
+        stopPhase: undefined,
+      };
+    }
+    case 'stopped':
+      return {
+        ...state,
+        status: 'stopped',
+        message: payload.message ?? state.message,
+        stopPhase: undefined,
+        controlNote: undefined,
+        // Unlike other non-heartbeat events, `stopped` carries the run's real final stats.
+        totalRequests: payload.total_requests ?? state.totalRequests,
+        errorRate: payload.error_rate ?? state.errorRate,
+        p50: payload.p50_ms ?? state.p50,
+        p95: payload.p95_ms ?? state.p95,
+        p99: payload.p99_ms ?? state.p99,
+      };
     case 'interrupted':
-      return { ...state, status: 'interrupted', message: payload.message };
+      return state.status === 'stopped'
+        ? state
+        : { ...state, status: 'interrupted', message: payload.message, stopPhase: undefined };
     case 'error':
-      return { ...state, status: 'error', message: payload.message };
+      if (isCommandError(payload)) {
+        // A rejected command (bad bias/mark/line) — the run itself carries on.
+        return { ...state, controlNote: payload.message ?? `Command failed (${payload.reason})` };
+      }
+      return { ...state, status: 'error', message: payload.message, stopPhase: undefined };
     case 'snap':
       return { ...state, snapMessage: payload.message };
     default:
@@ -98,19 +229,23 @@ export function applyHeartbeat(state: RunPanelState, payload: HeartbeatPayload, 
 
 /**
  * Applies process-exit info. Only overrides `status` when a run is still
- * marked 'running' — i.e. when the process exited without ever sending a
- * terminal heartbeat (crash, or an older binary), so we don't clobber a
- * 'finished'/'interrupted'/'error' status a heartbeat already set.
+ * live ('running', or 'stopping' after a stop request) — i.e. when the
+ * process exited without ever sending a terminal heartbeat (crash, or an
+ * older binary), so we don't clobber a 'finished'/'stopped'/'interrupted'/
+ * 'error' status a heartbeat already set. A clean exit while 'stopping' means
+ * the stop worked ('stopped'), not that the run completed.
  */
 export function applyExit(state: RunPanelState, info: RunExitInfo): RunPanelState {
   let next = state;
-  if (state.status === 'running') {
+  if (isLive(state)) {
+    const clean = info.code === 0;
     next = {
       ...state,
-      status: info.code === 0 ? 'finished' : 'error',
-      message: info.code === 0
+      status: clean ? (state.status === 'stopping' ? 'stopped' : 'finished') : 'error',
+      message: clean
         ? state.message
         : (info.signal ? `gg exited via signal ${info.signal}` : `gg exited with code ${info.code}`),
+      stopPhase: undefined,
     };
   }
   if (info.code !== 0) {
@@ -120,7 +255,7 @@ export function applyExit(state: RunPanelState, info: RunExitInfo): RunPanelStat
 }
 
 export function applySpawnError(state: RunPanelState, err: Error): RunPanelState {
-  return { ...state, status: 'error', message: `Failed to start gg: ${err.message}` };
+  return { ...state, status: 'error', message: `Failed to start gg: ${err.message}`, stopPhase: undefined };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
