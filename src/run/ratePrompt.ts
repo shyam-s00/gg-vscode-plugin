@@ -52,7 +52,7 @@ export class RatePrompter implements vscode.Disposable {
     await this.context.globalState.update(RATE_PROMPTED_KEY, true);
 
     const choice = await vscode.window.showInformationMessage(
-      'Enjoying Gopher-Glide? A quick review helps others find it. ⭐',
+      'Enjoying Gopher Glide? A quick review helps others find it. ⭐',
       'Rate on Marketplace',
       'Not Now',
     );

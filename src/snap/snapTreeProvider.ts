@@ -94,7 +94,7 @@ class SnapTreeDataProvider implements vscode.TreeDataProvider<SnapTreeItem> {
 const SELECTION_COUNT_KEY = 'gg.snapSelectionCount';
 
 /**
- * Manages the "Snaps" section in the Gopher-Glide bottom panel:
+ * Manages the "Snaps" section in the Gopher Glide bottom panel:
  * the snap list TreeView, its toolbar, and all `gg.snap*` command handlers.
  *
  * View/diff/assert/prune handlers validate selection and show placeholder
@@ -164,7 +164,7 @@ export class SnapBrowser implements vscode.Disposable {
   private _cmdView(item?: SnapTreeItem): void {
     const target = item?.snap ?? this.selection[0]?.snap;
     if (!target) {
-      vscode.window.showWarningMessage('Gopher-Glide: Select a snapshot to view.');
+      vscode.window.showWarningMessage('Gopher Glide: Select a snapshot to view.');
       return;
     }
     showSnapView(target);
@@ -173,7 +173,7 @@ export class SnapBrowser implements vscode.Disposable {
   private _cmdDiff(): void {
     const sel = this.selection;
     if (sel.length !== 2) {
-      vscode.window.showWarningMessage('Gopher-Glide: Select exactly 2 snapshots to diff.');
+      vscode.window.showWarningMessage('Gopher Glide: Select exactly 2 snapshots to diff.');
       return;
     }
     showSnapDiff(sel[0].snap, sel[1].snap);
@@ -182,7 +182,7 @@ export class SnapBrowser implements vscode.Disposable {
   private _cmdAssert(): void {
     const sel = this.selection;
     if (sel.length !== 2) {
-      vscode.window.showWarningMessage('Gopher-Glide: Select exactly 2 snapshots to assert.');
+      vscode.window.showWarningMessage('Gopher Glide: Select exactly 2 snapshots to assert.');
       return;
     }
     void handleAssert(this.configMgr, this.installer, sel[0].snap, sel[1].snap);

@@ -15,7 +15,7 @@ import { StatusBarManager } from './ui/statusBar';
 // This method is called when the extension activates
 // (on .http file open or workspace containing .http files).
 export function activate(context: vscode.ExtensionContext) {
-	console.log('Gopher-Glide extension activated (triggered by .http file or workspace).');
+	console.log('Gopher Glide extension activated (triggered by .http file or workspace).');
 
 	// 1. Boot config manager — registers gg.selectBinaryPath & gg.checkForUpdates commands.
 	const configMgr = ConfigManager.create(context);
@@ -75,7 +75,7 @@ export function activate(context: vscode.ExtensionContext) {
 
 	context.subscriptions.push(new ScaffoldCommands());
 
-	// Snapshot browser — Snaps section in the Gopher-Glide panel.
+	// Snapshot browser — Snaps section in the Gopher Glide panel.
 	initSnapDetailPanel(context);
 	context.subscriptions.push(new SnapBrowser(configMgr, installer));
 
@@ -87,7 +87,7 @@ export function activate(context: vscode.ExtensionContext) {
 			.ensureInstalled()
 			.then(() => statusBar.refresh())
 			.catch((err: unknown) => {
-				console.error('[Gopher-Glide] ensureInstalled error:', err);
+				console.error('[Gopher Glide] ensureInstalled error:', err);
 				void statusBar.refresh(); // still try to show real state
 			});
 	};

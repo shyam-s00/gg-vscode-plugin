@@ -99,7 +99,7 @@ const DEFAULT_OPTS: AssertOptions = {
 /** Collects assert thresholds via three InputBoxes + a MultiSelect QuickPick. */
 async function promptAssertOptions(): Promise<AssertOptions | undefined> {
   const latRaw = await vscode.window.showInputBox({
-    title: 'Gopher-Glide: Latency regression threshold (--latency-regression)',
+    title: 'Gopher Glide: Latency regression threshold (--latency-regression)',
     prompt: 'Maximum allowed p99 latency increase in %. Leave empty for default (20).',
     placeHolder: '20',
     ignoreFocusOut: true,
@@ -110,7 +110,7 @@ async function promptAssertOptions(): Promise<AssertOptions | undefined> {
   }
 
   const errRaw = await vscode.window.showInputBox({
-    title: 'Gopher-Glide: Error-rate delta (--error-rate-delta)',
+    title: 'Gopher Glide: Error-rate delta (--error-rate-delta)',
     prompt: 'Maximum allowed absolute error-rate increase, 0–1 (e.g. 0.05 = 5 pp). Leave empty for default (0.05).',
     placeHolder: '0.05',
     ignoreFocusOut: true,
@@ -127,7 +127,7 @@ async function promptAssertOptions(): Promise<AssertOptions | undefined> {
   }
 
   const payRaw = await vscode.window.showInputBox({
-    title: 'Gopher-Glide: Payload size delta (--payload-size-delta)',
+    title: 'Gopher Glide: Payload size delta (--payload-size-delta)',
     prompt: 'Maximum allowed average payload-size increase in %. Leave empty for default (50).',
     placeHolder: '50',
     ignoreFocusOut: true,
@@ -142,7 +142,7 @@ async function promptAssertOptions(): Promise<AssertOptions | undefined> {
       { label: '--deny-removed-fields', description: 'Treat removed schema fields as REGRESSION instead of WARN', picked: false },
       { label: '--fail-on-warn', description: 'Exit non-zero on WARN verdicts (default: only REGRESSION fails)', picked: false },
     ],
-    { title: 'Gopher-Glide: Additional options', canPickMany: true, ignoreFocusOut: true },
+    { title: 'Gopher Glide: Additional options', canPickMany: true, ignoreFocusOut: true },
   );
   if (flags === undefined) {
     return undefined;
@@ -187,7 +187,7 @@ export async function handleAssert(
   let result: AssertResult | undefined;
 
   await vscode.window.withProgress(
-    { location: vscode.ProgressLocation.Notification, title: 'Gopher-Glide: Running assertion…', cancellable: false },
+    { location: vscode.ProgressLocation.Notification, title: 'Gopher Glide: Running assertion…', cancellable: false },
     async () => {
       const args = buildAssertArgs(baseline, compare, opts);
       const output = await runSnapCommand(binPath, args);
@@ -195,14 +195,14 @@ export async function handleAssert(
       if (output.code !== 0 && output.code !== 1) {
         // Unexpected failure (binary missing, bad args, etc.)
         vscode.window.showErrorMessage(
-          `Gopher-Glide: gg snap assert failed (exit ${output.code}): ${output.stderr.trim() || output.stdout.trim()}`,
+          `Gopher Glide: gg snap assert failed (exit ${output.code}): ${output.stderr.trim() || output.stdout.trim()}`,
         );
         return;
       }
 
       result = parseAssertResult(output.stdout);
       if (!result) {
-        vscode.window.showErrorMessage('Gopher-Glide: Could not parse the assertion output. Check the gg binary version.');
+        vscode.window.showErrorMessage('Gopher Glide: Could not parse the assertion output. Check the gg binary version.');
         return;
       }
     },
@@ -213,7 +213,7 @@ export async function handleAssert(
   }
 
   if (result.passed) {
-    vscode.window.showInformationMessage('Gopher-Glide: Assertion passed ✅ — no regressions detected.');
+    vscode.window.showInformationMessage('Gopher Glide: Assertion passed ✅ — no regressions detected.');
     return;
   }
 

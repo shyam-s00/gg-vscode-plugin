@@ -1,4 +1,4 @@
-# Gopher-Glide for VS Code
+# Gopher Glide for VS Code
 
 [![Visual Studio Marketplace Version](https://vsmarketplacebadges.dev/version/gopherglide.gg-plugin.svg)](https://marketplace.visualstudio.com/items?itemName=gopherglide.gg-plugin)
 [![Visual Studio Marketplace Installs](https://vsmarketplacebadges.dev/installs/gopherglide.gg-plugin.svg)](https://marketplace.visualstudio.com/items?itemName=gopherglide.gg-plugin)
@@ -11,10 +11,10 @@
 This extension brings `gg`'s traffic-simulation workflow directly into VS Code:
 
 - **One-click runs** — execute a traffic simulation, or scaffold a new run config, straight from any `.http` file or `.gg.yaml` config via CodeLens, the editor title bar, or the right-click menu, with a built-in profile picker (smoke, load, stress, soak, spike, and 16 more) for zero-config runs.
-- **Native run dashboard** — a dedicated Gopher-Glide panel shows a live stage timeline, RPS chart, error rate, and latency percentiles while a simulation runs — no terminal TUI involved.
+- **Native run dashboard** — a dedicated Gopher Glide panel shows a live stage timeline, RPS chart, error rate, and latency percentiles while a simulation runs — no terminal TUI involved.
 - **Native snapshot workflow** — browse, view, and diff `gg`'s semantic JSON snapshots in an interactive split-pane panel (sortable/searchable endpoint table, expandable inferred-schema tree, status-code distribution charts), run `gg snap assert` to gate regressions, and prune old snapshots by ID, tag, or age — entirely inside the panel, no terminal involved.
 - **Schema-validated config** — JSON Schema completion and validation for `.gg.yaml` files, covering stages, snapshot tuning, and built-in profiles.
-- **Zero manual setup** — the extension downloads and manages the `gg` binary for you, with update checks and diagnostics built into Settings → Gopher-Glide.
+- **Zero manual setup** — the extension downloads and manages the `gg` binary for you, with update checks and diagnostics built into Settings → Gopher Glide.
 
 Learn more and read the full docs at [gopherglide.dev](https://gopherglide.dev).
 

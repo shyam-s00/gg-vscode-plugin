@@ -264,7 +264,7 @@ export class Installer implements vscode.Disposable {
     await vscode.window.withProgress(
       {
         location: vscode.ProgressLocation.Window,
-        title: 'Gopher-Glide: Checking for updates…',
+        title: 'Gopher Glide: Checking for updates…',
       },
       async () => {
         try {
@@ -288,17 +288,17 @@ export class Installer implements vscode.Disposable {
             await this._promptUpdate({ installed, latest, release });
           } else if (!silent) {
             vscode.window.showInformationMessage(
-              `Gopher-Glide: gg is up to date (${installed || release.tag_name}). ✅`,
+              `Gopher Glide: gg is up to date (${installed || release.tag_name}). ✅`,
             );
           }
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           if (!silent) {
             vscode.window.showWarningMessage(
-              `Gopher-Glide: Could not check for updates — ${msg}`,
+              `Gopher Glide: Could not check for updates — ${msg}`,
             );
           } else {
-            console.warn('[Gopher-Glide] Update check failed (silent):', msg);
+            console.warn('[Gopher Glide] Update check failed (silent):', msg);
           }
         }
       },
@@ -353,10 +353,10 @@ export class Installer implements vscode.Disposable {
     if (installationMode === 'manual') {
       const prompt =
         reason === 'missing'
-          ? 'The gg CLI was not found. Would you like Gopher-Glide to download it automatically?'
+          ? 'The gg CLI was not found. Would you like Gopher Glide to download it automatically?'
           : 'A new version of gg is available. Would you like to update now?';
       const choice = await vscode.window.showInformationMessage(
-        `Gopher-Glide: ${prompt}`,
+        `Gopher Glide: ${prompt}`,
         'Download',
         'Not Now',
       );
@@ -380,7 +380,7 @@ export class Installer implements vscode.Disposable {
     }
 
     const choice = await vscode.window.showWarningMessage(
-      'Gopher-Glide: gg binary not found. Download it now, or point the extension at an existing install.',
+      'Gopher Glide: gg binary not found. Download it now, or point the extension at an existing install.',
       'Download Now',
       'Set Custom Path…',
       "Don't ask again",
@@ -404,7 +404,7 @@ export class Installer implements vscode.Disposable {
 
       if (!asset) {
         vscode.window.showErrorMessage(
-          `Gopher-Glide: No release asset found for your platform ` +
+          `Gopher Glide: No release asset found for your platform ` +
           `(${this._platform.os}/${this._platform.arch}). ` +
           'Please install gg manually and set gg.binaryPath.',
         );
@@ -419,12 +419,12 @@ export class Installer implements vscode.Disposable {
       await this._persistStoragePath();
 
       vscode.window.showInformationMessage(
-        `Gopher-Glide: gg ${resolvedRelease.tag_name} installed successfully! 🚀`,
+        `Gopher Glide: gg ${resolvedRelease.tag_name} installed successfully! 🚀`,
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       vscode.window.showErrorMessage(
-        `Gopher-Glide: Installation failed — ${msg}`,
+        `Gopher Glide: Installation failed — ${msg}`,
       );
     }
   }
@@ -440,7 +440,7 @@ export class Installer implements vscode.Disposable {
     release: GitHubRelease;
   }): Promise<void> {
     const choice = await vscode.window.showInformationMessage(
-      `Gopher-Glide: gg ${latest} is available (you have ${installed}).`,
+      `Gopher Glide: gg ${latest} is available (you have ${installed}).`,
       'Update Now',
       'Release Notes',
       'Skip',
@@ -468,7 +468,7 @@ export class Installer implements vscode.Disposable {
     await vscode.window.withProgress(
       {
         location: vscode.ProgressLocation.Notification,
-        title: `Gopher-Glide: Downloading gg ${tagName}`,
+        title: `Gopher Glide: Downloading gg ${tagName}`,
         cancellable: false,
       },
       async (progress) => {

@@ -222,7 +222,7 @@ export class ConfigManager implements vscode.Disposable {
     if (!fs.existsSync(p)) {
       vscode.window
         .showWarningMessage(
-          `Gopher-Glide: The binary path "${p}" does not exist. ` +
+          `Gopher Glide: The binary path "${p}" does not exist. ` +
             'Please update the gg.binaryPath setting.',
           'Open Settings',
         )
@@ -265,7 +265,7 @@ export class ConfigManager implements vscode.Disposable {
     await this.context.globalState.update(MANAGED_BINARY_PATH_KEY, false);
 
     vscode.window.showInformationMessage(
-      `Gopher-Glide: Binary path set to "${chosen}".`,
+      `Gopher Glide: Binary path set to "${chosen}".`,
     );
   }
 
@@ -277,11 +277,11 @@ export class ConfigManager implements vscode.Disposable {
     if (this._updateChecker) {
       this._updateChecker().catch((err: unknown) => {
         const msg = err instanceof Error ? err.message : String(err);
-        vscode.window.showErrorMessage(`Gopher-Glide: Update check failed — ${msg}`);
+        vscode.window.showErrorMessage(`Gopher Glide: Update check failed — ${msg}`);
       });
     } else {
       vscode.window.showInformationMessage(
-        'Gopher-Glide: Update check is not yet available.',
+        'Gopher Glide: Update check is not yet available.',
       );
     }
   }

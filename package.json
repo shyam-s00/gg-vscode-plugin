@@ -1,8 +1,8 @@
 {
   "name": "gg-plugin",
-  "displayName": "Gopher-Glide",
+  "displayName": "Gopher Glide",
   "description": "Zero-scripting API traffic simulation & performance benchmarking for .http files — a lightweight k6/Gatling/Locust alternative with a live run dashboard and snapshot regression testing, built in.",
-  "version": "2.0.0",
+  "version": "2.9.0",
   "packageManager": "pnpm@11.4.0",
   "publisher": "gopherglide",
   "license": "MIT",
@@ -17,11 +17,17 @@
   "homepage": "https://gopherglide.dev",
   "keywords": [
     "http",
+    "http-client",
+    "rest-client",
     "load-testing",
+    "stress-testing",
     "performance",
+    "benchmark",
     "api-testing",
-    "gopher-glide",
-    "rest-client"
+    "regression-testing",
+    "k6",
+    "postman",
+    "gopher-glide"
   ],
   "engines": {
     "vscode": "^1.120.0"
@@ -116,7 +122,7 @@
     "submenus": [
       {
         "id": "gg.contextMenu",
-        "label": "Gopher-Glide",
+        "label": "Gopher Glide",
         "icon": "media/ggToolIcon.svg"
       }
     ],
@@ -214,7 +220,7 @@
       "panel": [
         {
           "id": "gg",
-          "title": "Gopher-Glide",
+          "title": "Gopher Glide",
           "icon": "media/ggToolIcon.svg"
         }
       ]
@@ -234,7 +240,7 @@
       ]
     },
     "configuration": {
-      "title": "Gopher-Glide",
+      "title": "Gopher Glide",
       "properties": {
         "gg.binaryPath": {
           "type": "string",
