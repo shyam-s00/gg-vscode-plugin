@@ -120,8 +120,13 @@ let placedAnnotations: ReturnType<typeof layoutAnnotations> = { marks: [], ticks
 
 function drawChart(canvas: HTMLCanvasElement, s: RunPanelState): void {
   const ctx = canvas.getContext('2d')!;
-  const w = canvas.width = canvas.clientWidth;
-  const h = canvas.height = canvas.clientHeight;
+  // Draw in CSS pixels on a bitmap sized for the display's pixel density, so lines and labels stay crisp on high-DPI screens.
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
   placedAnnotations = { marks: [], ticks: [] };
 

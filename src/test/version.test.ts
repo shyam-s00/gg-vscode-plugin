@@ -1,11 +1,14 @@
 import * as assert from 'assert';
+import * as fs from 'fs';
+import * as path from 'path';
 
 import { GgVersion, isUpdateAvailable } from '../installer/version';
 
-// Real `gg --version` output (captured from release/dev builds).
-const OUTPUT_V120 = 'gg (Gopher Glide)\n  Version:    1.2.0\n  Commit:     e509936\n  Built:      2026-07-22T02:42:24Z';
-const OUTPUT_V130 = 'gg (Gopher Glide)\n  Version:    1.3.0\n  Commit:     b16c0ab\n  Built:      2026-10-11T01:00:27Z';
-const OUTPUT_DEV = 'gg (Gopher Glide)\n  Version:    v1.2.9-dev\n  Commit:     none\n  Built:      2026-10-14T02:11:12Z';
+// Real `gg --version` output, captured from release/dev builds (src/test/fixtures).
+const fixture = (name: string): string => fs.readFileSync(path.join(__dirname, 'fixtures', name), 'utf-8');
+const OUTPUT_V120 = fixture('version-v120.txt');
+const OUTPUT_V130 = fixture('version-v130.txt');
+const OUTPUT_DEV = fixture('version-dev.txt');
 
 function v(raw: string): GgVersion {
   const parsed = GgVersion.parse(raw);

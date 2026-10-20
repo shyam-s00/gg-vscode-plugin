@@ -5,8 +5,9 @@ import * as path from 'path';
 
 import { FileStamp, GgVersionProbe, resolveBinaryFile } from '../installer/versionProbe';
 
-const OUTPUT_V130 = 'gg (Gopher Glide)\n  Version:    1.3.0\n  Commit:     b16c0ab\n  Built:      2026-10-11T01:00:27Z';
-const OUTPUT_V120 = 'gg (Gopher Glide)\n  Version:    1.2.0\n  Commit:     e509936\n  Built:      2026-07-22T02:42:24Z';
+const fixture = (name: string): string => fs.readFileSync(path.join(__dirname, 'fixtures', name), 'utf-8').trim();
+const OUTPUT_V130 = fixture('version-v130.txt');
+const OUTPUT_V120 = fixture('version-v120.txt');
 
 /** A probe wired to fakes: `stamps` is mutable per path, `outputs` is what `--version` prints. */
 function fakeProbe() {
