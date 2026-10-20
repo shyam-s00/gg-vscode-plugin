@@ -343,3 +343,9 @@ initResizableColumns(document.getElementById('mainTable') as HTMLTableElement | 
 if (eps.length > 0) {
   (document.querySelector('.ep-row') as HTMLElement | null)?.click();
 }
+
+// Remember whether the "Manual changes" section is collapsed (the host stores it; the next snapshot opens the same way).
+const manualChanges = document.getElementById('manualChanges') as HTMLDetailsElement | null;
+manualChanges?.addEventListener('toggle', () => {
+  vscodeApi.postMessage({ type: 'manualChangesCollapsed', collapsed: !manualChanges.open });
+});

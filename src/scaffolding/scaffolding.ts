@@ -36,7 +36,7 @@ export function generateConfigTemplate(httpFileName: string): string {
  * mirroring the JetBrains plugin's `CreateGopherGlideTestAction`.
  */
 export function generateHttpTestTemplate(): string {
-  const lines: string[] = ['# Gopher-Glide profiles:'];
+  const lines: string[] = ['# Gopher Glide profiles:'];
   for (const [category, profiles] of byCategory(BUILT_IN_PROFILES)) {
     lines.push(`#   ${category}: ${profiles.map((p) => p.name).join(', ')}`);
   }
@@ -80,7 +80,7 @@ export class ScaffoldCommands implements vscode.Disposable {
   private async _cmdGenerateConfig(uri?: vscode.Uri): Promise<void> {
     const httpFile = this._resolveHttpTarget(uri);
     if (!httpFile) {
-      vscode.window.showErrorMessage('Gopher-Glide: Open or select a .http file to generate a config for.');
+      vscode.window.showErrorMessage('Gopher Glide: Open or select a .http file to generate a config for.');
       return;
     }
 
@@ -89,7 +89,7 @@ export class ScaffoldCommands implements vscode.Disposable {
 
     if (fs.existsSync(destPath)) {
       const choice = await vscode.window.showWarningMessage(
-        `Gopher-Glide: traffic-sim.gg.yaml already exists. Overwrite it?`,
+        `Gopher Glide: traffic-sim.gg.yaml already exists. Overwrite it?`,
         'Overwrite',
         'Cancel',
       );

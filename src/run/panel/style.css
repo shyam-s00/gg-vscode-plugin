@@ -7,7 +7,9 @@ body {
 .header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
 .status-dot { width: 10px; height: 10px; border-radius: 50%; background: #888; flex-shrink: 0; }
 .status-dot.status-running { background: #3fb950; }
+.status-dot.status-stopping { background: #d29922; }
 .status-dot.status-finished { background: #58a6ff; }
+.status-dot.status-stopped { background: #58a6ff; }
 .status-dot.status-interrupted { background: #d29922; }
 .status-dot.status-error { background: #f85149; }
 #statusText { font-weight: 600; }
@@ -18,6 +20,51 @@ body {
   border: none; border-radius: 2px; padding: 4px 12px; cursor: pointer;
 }
 #stopBtn:disabled { opacity: 0.5; cursor: default; }
+#stopBtn:not(:disabled):hover { background: var(--vscode-button-hoverBackground); }
+#stopBtn.force { background: var(--vscode-errorForeground); color: var(--vscode-editor-background); }
+
+/* The `hidden` attribute must win over the display rules below. */
+[hidden] { display: none !important; }
+
+/* ── Live control ─────────────────────────────────────────────────────────── */
+.live-control-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px;
+  background: var(--vscode-editorWidget-background);
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 4px; padding: 8px 10px; margin-bottom: 12px;
+}
+.control-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.control-label { font-size: 11px; text-transform: uppercase; color: var(--vscode-descriptionForeground); }
+.bias-badge {
+  min-width: 64px; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums;
+  padding: 2px 8px; border-radius: 10px;
+  background: var(--vscode-badge-background); color: var(--vscode-badge-foreground);
+}
+.bias-badge.positive { background: var(--vscode-charts-green, #3fb950); color: var(--vscode-editor-background); }
+.bias-badge.negative { background: var(--vscode-charts-red, #f85149); color: var(--vscode-editor-background); }
+.stepper-buttons { display: flex; flex-wrap: wrap; gap: 4px; }
+.btn-stepper, .btn-mark, .btn-upgrade {
+  background: var(--vscode-button-secondaryBackground, var(--vscode-button-background));
+  color: var(--vscode-button-secondaryForeground, var(--vscode-button-foreground));
+  border: none; border-radius: 2px; padding: 3px 10px; cursor: pointer; font-family: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.btn-mark, .btn-upgrade { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+.btn-stepper:not(:disabled):hover { background: var(--vscode-button-secondaryHoverBackground, var(--vscode-button-hoverBackground)); }
+.btn-mark:not(:disabled):hover, .btn-upgrade:not(:disabled):hover { background: var(--vscode-button-hoverBackground); }
+.btn-stepper:disabled, .btn-mark:disabled, .btn-upgrade:disabled { opacity: 0.5; cursor: default; }
+.btn-stepper:focus-visible, .btn-mark:focus-visible, .btn-upgrade:focus-visible, #stopBtn:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px;
+}
+.last-mark { color: var(--vscode-descriptionForeground); font-size: 12px; }
+.control-note { flex-basis: 100%; font-size: 12px; color: var(--vscode-editorWarning-foreground, #d29922); }
+.control-note:empty { display: none; }
+.legacy-banner {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+  background: var(--vscode-inputValidation-infoBackground, rgba(88, 166, 255, 0.1));
+  border: 1px solid var(--vscode-inputValidation-infoBorder, #58a6ff);
+  border-radius: 4px; padding: 8px 10px; margin-bottom: 12px; font-size: 12px;
+}
 .metrics-row { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
 .metric-card {
   flex: 1; min-width: 110px;

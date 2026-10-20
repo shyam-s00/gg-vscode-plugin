@@ -39,7 +39,7 @@ export class RunCommands implements vscode.Disposable {
     private readonly installer: Installer,
     private readonly runner: GgRunner,
   ) {
-    this._output = vscode.window.createOutputChannel('Gopher-Glide');
+    this._output = vscode.window.createOutputChannel('Gopher Glide');
 
     this._disposables.push(
       this._output,
@@ -77,13 +77,13 @@ export class RunCommands implements vscode.Disposable {
       return;
     }
     await vscode.env.clipboard.writeText([prepared.binPath, ...prepared.args].join(' '));
-    vscode.window.showInformationMessage('Gopher-Glide: Command copied to clipboard.');
+    vscode.window.showInformationMessage('Gopher Glide: Command copied to clipboard.');
   }
 
   private async _prepareProfileRun(uri?: vscode.Uri): Promise<{ binPath: string; args: string[] } | undefined> {
     const httpFile = this._resolveHttpFileTarget(uri);
     if (!httpFile) {
-      vscode.window.showErrorMessage('Gopher-Glide: Open or select a .http file to run.');
+      vscode.window.showErrorMessage('Gopher Glide: Open or select a .http file to run.');
       return undefined;
     }
 
@@ -136,7 +136,7 @@ export class RunCommands implements vscode.Disposable {
     const configPath = await this._resolveConfigTarget(uri);
     if (!configPath) {
       vscode.window.showErrorMessage(
-        'Gopher-Glide: No valid .gg.yaml config found (directly, or as a sibling of this .http file).',
+        'Gopher Glide: No valid .gg.yaml config found (directly, or as a sibling of this .http file).',
       );
       return;
     }
@@ -236,7 +236,7 @@ function pickProfile(profiles: GgProfile[], defaultProfileName: string | undefin
   }
 
   const qp = vscode.window.createQuickPick<ProfilePickItem>();
-  qp.title = 'Gopher-Glide: Select a profile';
+  qp.title = 'Gopher Glide: Select a profile';
   qp.items = items;
   qp.ignoreFocusOut = true;
   qp.matchOnDescription = true;
@@ -270,7 +270,7 @@ interface OverrideResult<T> {
 
 async function promptPeakRpsOverride(profile: GgProfile): Promise<OverrideResult<number>> {
   const raw = await vscode.window.showInputBox({
-    title: 'Gopher-Glide: Peak RPS override (optional)',
+    title: 'Gopher Glide: Peak RPS override (optional)',
     prompt: `Leave empty to use ${profile.name}'s default (${profile.defaultPeakRps} rps)`,
     placeHolder: String(profile.defaultPeakRps),
     ignoreFocusOut: true,
@@ -287,7 +287,7 @@ async function promptPeakRpsOverride(profile: GgProfile): Promise<OverrideResult
 
 async function promptDurationOverride(profile: GgProfile): Promise<OverrideResult<string>> {
   const raw = await vscode.window.showInputBox({
-    title: 'Gopher-Glide: Duration override (optional)',
+    title: 'Gopher Glide: Duration override (optional)',
     prompt: `Leave empty to use ${profile.name}'s default (${profile.defaultDuration}). Examples: 30s, 2m, 1h30m`,
     placeHolder: profile.defaultDuration,
     ignoreFocusOut: true,
@@ -309,7 +309,7 @@ async function promptSnapOptions(): Promise<SnapOptions | undefined> {
       { label: 'No', picked: true, description: 'Run without capturing a snapshot' },
       { label: 'Yes', description: 'Capture a snapshot after this run (--snap)' },
     ],
-    { title: 'Gopher-Glide: Capture a snapshot after this run?', ignoreFocusOut: true },
+    { title: 'Gopher Glide: Capture a snapshot after this run?', ignoreFocusOut: true },
   );
   if (!choice) {
     return undefined;
@@ -319,7 +319,7 @@ async function promptSnapOptions(): Promise<SnapOptions | undefined> {
   }
 
   const tag = await vscode.window.showInputBox({
-    title: 'Gopher-Glide: Snapshot tag (optional)',
+    title: 'Gopher Glide: Snapshot tag (optional)',
     prompt: "Leave empty to use gg's default tag",
     ignoreFocusOut: true,
   });

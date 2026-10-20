@@ -17,3 +17,7 @@ vsc-extension-quickstart.md
 **/*.map
 **/*.ts
 **/.vscode-test.*
+
+# Build-time only (webview asset copy + webview typecheck config)
+scripts/**
+tsconfig.webview.json

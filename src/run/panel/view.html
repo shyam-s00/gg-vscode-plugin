@@ -22,6 +22,30 @@
     <div class="metric-card"><div class="metric-label">Latency (p50 / p95 / p99)</div><div id="metric-latency" class="metric-value">—</div></div>
   </div>
 
+  <div id="liveControlBar" class="live-control-bar" hidden>
+    <div class="control-group">
+      <span class="control-label">Director Bias</span>
+      <span id="biasBadge" class="bias-badge neutral" title="Cumulative bias applied by gg. The effective target never drops below 1 RPS.">0 RPS</span>
+      <div class="stepper-buttons">
+        <button id="biasDown10" class="btn-stepper" data-delta="-10" title="Decrease the target rate by 10 RPS">-10</button>
+        <button id="biasDown5" class="btn-stepper" data-delta="-5" title="Decrease the target rate by 5 RPS">-5</button>
+        <button id="biasUp5" class="btn-stepper" data-delta="5" title="Increase the target rate by 5 RPS">+5</button>
+        <button id="biasUp10" class="btn-stepper" data-delta="10" title="Increase the target rate by 10 RPS">+10</button>
+        <button id="biasReset" class="btn-stepper" title="Reset the bias back to 0">Reset</button>
+      </div>
+    </div>
+    <div class="control-group">
+      <button id="dropMarkBtn" class="btn-mark" title="Annotate this moment of the run with a label">Drop Mark</button>
+      <span id="lastMark" class="last-mark"></span>
+    </div>
+    <div id="controlNote" class="control-note" role="status"></div>
+  </div>
+
+  <div id="legacyBanner" class="legacy-banner" hidden>
+    <span>Live Control needs Gopher Glide v1.3.0+<span id="legacyVersionText"></span>.</span>
+    <button id="upgradeBtn" class="btn-upgrade" hidden></button>
+  </div>
+
   <div id="timeline"></div>
 
   <div id="chartContainer"><canvas id="rpsChart"></canvas></div>

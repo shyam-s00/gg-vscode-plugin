@@ -5,6 +5,9 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 
 import { MANAGED_BINARY_PATH_KEY, type ConfigManager } from '../config/config';
+import { describeUpgradeAction, type UpgradeAction } from './binarySource';
+import { GgVersion, isUpdateAvailable } from './version';
+import { execBinary, GgVersionProbe } from './versionProbe';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Constants
@@ -164,23 +167,6 @@ async function fetchLatestRelease(): Promise<GitHubRelease> {
 // Binary helpers
 // ─────────────────────────────────────────────────────────────────────────────
 
-function execBinary(bin: string, args: string[]): Promise<string> {
-  return new Promise((resolve, reject) =>
-    childProcess.execFile(bin, args, { timeout: 8_000 }, (err, stdout) =>
-      err ? reject(err) : resolve(stdout.trim()),
-    ),
-  );
-}
-
-/**
- * Parses a raw version string (e.g. "gg version 1.2.3", "v1.2.3", "1.2.3")
- * into a bare semver like "1.2.3". Returns '' if unparseable.
- */
-function parseVersion(raw: string): string {
-  const m = raw.match(/v?(\d+\.\d+[\.\d]*)/);
-  return m ? m[1] : '';
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Installer
 // ─────────────────────────────────────────────────────────────────────────────
@@ -202,6 +188,8 @@ export class Installer implements vscode.Disposable {
   private readonly _platform: ResolvedPlatform;
   /** Path where the extension-managed binary is stored. */
   private readonly _storageBinPath: string;
+  /** Caches `gg --version` per binary (by path + mtime + size). */
+  private readonly _versionProbe = new GgVersionProbe();
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -264,45 +252,71 @@ export class Installer implements vscode.Disposable {
     await vscode.window.withProgress(
       {
         location: vscode.ProgressLocation.Window,
-        title: 'Gopher-Glide: Checking for updates…',
+        title: 'Gopher Glide: Checking for updates…',
       },
       async () => {
         try {
-          const effective = this.configMgr.effectiveBinaryPath;
-
-          const [rawVersion, release] = await Promise.all([
-            this._getInstalledVersion(effective),
+          const [installed, release] = await Promise.all([
+            this.getInstalledGgVersion(),
             fetchLatestRelease(),
           ]);
-
-          const installed = parseVersion(rawVersion);
-          const latest = parseVersion(release.tag_name);
+          const latest = GgVersion.parse(release.tag_name);
 
           if (!installed) {
-            // Binary is reachable but version couldn't be parsed — treat as missing
+            // Binary is missing or its version couldn't be read — treat as missing
             await this._install({ reason: 'missing', release });
             return;
           }
 
-          if (latest && installed !== latest) {
-            await this._promptUpdate({ installed, latest, release });
+          // Compare versions, not strings: a local build equal to or newer than
+          // the latest release (e.g. a v1.3.0-dev build) must not be offered a "downgrade".
+          if (latest && isUpdateAvailable(installed, latest)) {
+            await this._promptUpdate({ installed: installed.toString(), latest: latest.toString(), release });
           } else if (!silent) {
             vscode.window.showInformationMessage(
-              `Gopher-Glide: gg is up to date (${installed || release.tag_name}). ✅`,
+              `Gopher Glide: gg is up to date (${installed.toString()}). ✅`,
             );
           }
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           if (!silent) {
             vscode.window.showWarningMessage(
-              `Gopher-Glide: Could not check for updates — ${msg}`,
+              `Gopher Glide: Could not check for updates — ${msg}`,
             );
           } else {
-            console.warn('[Gopher-Glide] Update check failed (silent):', msg);
+            console.warn('[Gopher Glide] Update check failed (silent):', msg);
           }
         }
       },
     );
+  }
+
+  /**
+   * Parsed version of the gg binary at `binPath` (defaults to the one the
+   * next run would use). `undefined` if it can't be run or parsed. Cached
+   * until the file changes, so it is cheap to call repeatedly. Display and
+   * upgrade decisions only — never use it to gate live-control features.
+   */
+  getInstalledGgVersion(binPath: string = this.configMgr.effectiveBinaryPath): Promise<GgVersion | undefined> {
+    return this._versionProbe.get(binPath);
+  }
+
+  /**
+   * What the "needs a newer gg" banner should offer for `binPath` (defaults to
+   * the binary the next run would use): an in-place update only works for the
+   * extension-managed copy; a hand-picked path needs the user, and a PATH/env
+   * binary is best fixed by installing a managed copy that outranks it.
+   */
+  getUpgradeAction(binPath: string = this.configMgr.effectiveBinaryPath): UpgradeAction {
+    const { binaryPath, installationMode } = this.configMgr.config;
+    return describeUpgradeAction({
+      effectivePath: binPath,
+      storageBinPath: this._storageBinPath,
+      binaryPathSetting: binaryPath,
+      managedFlag: this.context.globalState.get<boolean>(MANAGED_BINARY_PATH_KEY, true),
+      ggPathEnv: process.env['GG_PATH'],
+      installationMode,
+    });
   }
 
   dispose(): void {
@@ -317,14 +331,6 @@ export class Installer implements vscode.Disposable {
       return true;
     } catch {
       return false;
-    }
-  }
-
-  private async _getInstalledVersion(binPath: string): Promise<string> {
-    try {
-      return await execBinary(binPath, ['--version']);
-    } catch {
-      return '';
     }
   }
 
@@ -353,10 +359,10 @@ export class Installer implements vscode.Disposable {
     if (installationMode === 'manual') {
       const prompt =
         reason === 'missing'
-          ? 'The gg CLI was not found. Would you like Gopher-Glide to download it automatically?'
+          ? 'The gg CLI was not found. Would you like Gopher Glide to download it automatically?'
           : 'A new version of gg is available. Would you like to update now?';
       const choice = await vscode.window.showInformationMessage(
-        `Gopher-Glide: ${prompt}`,
+        `Gopher Glide: ${prompt}`,
         'Download',
         'Not Now',
       );
@@ -380,7 +386,7 @@ export class Installer implements vscode.Disposable {
     }
 
     const choice = await vscode.window.showWarningMessage(
-      'Gopher-Glide: gg binary not found. Download it now, or point the extension at an existing install.',
+      'Gopher Glide: gg binary not found. Download it now, or point the extension at an existing install.',
       'Download Now',
       'Set Custom Path…',
       "Don't ask again",
@@ -404,7 +410,7 @@ export class Installer implements vscode.Disposable {
 
       if (!asset) {
         vscode.window.showErrorMessage(
-          `Gopher-Glide: No release asset found for your platform ` +
+          `Gopher Glide: No release asset found for your platform ` +
           `(${this._platform.os}/${this._platform.arch}). ` +
           'Please install gg manually and set gg.binaryPath.',
         );
@@ -419,12 +425,12 @@ export class Installer implements vscode.Disposable {
       await this._persistStoragePath();
 
       vscode.window.showInformationMessage(
-        `Gopher-Glide: gg ${resolvedRelease.tag_name} installed successfully! 🚀`,
+        `Gopher Glide: gg ${resolvedRelease.tag_name} installed successfully! 🚀`,
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       vscode.window.showErrorMessage(
-        `Gopher-Glide: Installation failed — ${msg}`,
+        `Gopher Glide: Installation failed — ${msg}`,
       );
     }
   }
@@ -440,7 +446,7 @@ export class Installer implements vscode.Disposable {
     release: GitHubRelease;
   }): Promise<void> {
     const choice = await vscode.window.showInformationMessage(
-      `Gopher-Glide: gg ${latest} is available (you have ${installed}).`,
+      `Gopher Glide: gg ${latest} is available (you have ${installed}).`,
       'Update Now',
       'Release Notes',
       'Skip',
@@ -468,7 +474,7 @@ export class Installer implements vscode.Disposable {
     await vscode.window.withProgress(
       {
         location: vscode.ProgressLocation.Notification,
-        title: `Gopher-Glide: Downloading gg ${tagName}`,
+        title: `Gopher Glide: Downloading gg ${tagName}`,
         cancellable: false,
       },
       async (progress) => {

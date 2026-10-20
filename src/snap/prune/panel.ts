@@ -110,7 +110,7 @@ export function hasAtLeastOneFilter(opts: PruneOptions): boolean {
  */
 async function promptPruneOptions(prefilledIds?: string): Promise<PruneOptions | undefined> {
   const idsRaw = await vscode.window.showInputBox({
-    title: 'Gopher-Glide: Snapshot IDs to prune (--ids)',
+    title: 'Gopher Glide: Snapshot IDs to prune (--ids)',
     prompt: 'Comma-separated index IDs (e.g. "1,3,5"). Leave empty to skip this filter.',
     value: prefilledIds ?? '',
     ignoreFocusOut: true,
@@ -126,7 +126,7 @@ async function promptPruneOptions(prefilledIds?: string): Promise<PruneOptions |
   }
 
   const keepLastRaw = await vscode.window.showInputBox({
-    title: 'Gopher-Glide: Keep last N snapshots (--keep-last)',
+    title: 'Gopher Glide: Keep last N snapshots (--keep-last)',
     prompt: 'Delete older ones, keeping the N most recent. Leave empty to skip this filter.',
     placeHolder: 'e.g. 10',
     ignoreFocusOut: true,
@@ -137,7 +137,7 @@ async function promptPruneOptions(prefilledIds?: string): Promise<PruneOptions |
   }
 
   const olderThanRaw = await vscode.window.showInputBox({
-    title: 'Gopher-Glide: Delete snapshots older than (--older-than)',
+    title: 'Gopher Glide: Delete snapshots older than (--older-than)',
     prompt: 'Duration string, e.g. "30d", "7d", "2w", "24h". Leave empty to skip this filter.',
     placeHolder: 'e.g. 30d',
     ignoreFocusOut: true,
@@ -148,7 +148,7 @@ async function promptPruneOptions(prefilledIds?: string): Promise<PruneOptions |
   }
 
   const tagRaw = await vscode.window.showInputBox({
-    title: 'Gopher-Glide: Delete by tag (--tag)',
+    title: 'Gopher Glide: Delete by tag (--tag)',
     prompt: 'Exact tag name to match. Leave empty to skip this filter.',
     ignoreFocusOut: true,
   });
@@ -161,7 +161,7 @@ async function promptPruneOptions(prefilledIds?: string): Promise<PruneOptions |
       { label: 'Preview only (dry-run)', description: 'Show candidates without deleting', value: true, picked: true },
       { label: 'Delete now', description: 'Permanently delete matching snapshots', value: false },
     ],
-    { title: 'Gopher-Glide: Dry-run or delete?', ignoreFocusOut: true },
+    { title: 'Gopher Glide: Dry-run or delete?', ignoreFocusOut: true },
   );
   if (!dryRunChoice) {
     return undefined;
@@ -177,7 +177,7 @@ async function promptPruneOptions(prefilledIds?: string): Promise<PruneOptions |
 
   if (!hasAtLeastOneFilter(opts)) {
     vscode.window.showErrorMessage(
-      'Gopher-Glide: At least one filter (--ids, --keep-last, --older-than, or --tag) is required.',
+      'Gopher Glide: At least one filter (--ids, --keep-last, --older-than, or --tag) is required.',
     );
     return undefined;
   }
@@ -214,7 +214,7 @@ export async function handlePrune(
   await vscode.window.withProgress(
     {
       location: vscode.ProgressLocation.Notification,
-      title: opts.dryRun ? 'Gopher-Glide: Previewing prune candidates…' : 'Gopher-Glide: Pruning snapshots…',
+      title: opts.dryRun ? 'Gopher Glide: Previewing prune candidates…' : 'Gopher Glide: Pruning snapshots…',
       cancellable: false,
     },
     async () => {
@@ -223,14 +223,14 @@ export async function handlePrune(
 
       if (output.code !== 0) {
         vscode.window.showErrorMessage(
-          `Gopher-Glide: gg snap prune failed (exit ${output.code}): ${output.stderr.trim() || output.stdout.trim()}`,
+          `Gopher Glide: gg snap prune failed (exit ${output.code}): ${output.stderr.trim() || output.stdout.trim()}`,
         );
         return;
       }
 
       result = parsePruneResult(output.stdout);
       if (!result) {
-        vscode.window.showErrorMessage('Gopher-Glide: Could not parse the prune output. Check the gg binary version.');
+        vscode.window.showErrorMessage('Gopher Glide: Could not parse the prune output. Check the gg binary version.');
         return;
       }
     },
@@ -241,7 +241,7 @@ export async function handlePrune(
   }
 
   if (result.candidates.length === 0 && result.deleted === 0) {
-    vscode.window.showInformationMessage('Gopher-Glide: No snapshots matched the prune filters.');
+    vscode.window.showInformationMessage('Gopher Glide: No snapshots matched the prune filters.');
     return;
   }
 

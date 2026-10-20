@@ -52,6 +52,21 @@ export interface SnapSettings {
   max_body_kb?: number;
 }
 
+/** A `mark` command recorded during the run (gg v1.3+). `elapsed_s` is seconds since the run started. */
+export interface SnapMark {
+  label: string;
+  elapsed_s: number;
+}
+
+/** A `bias` command recorded during the run (gg v1.3+). */
+export interface SnapBiasEvent {
+  /** The delta this command applied. */
+  amount: number;
+  /** The cumulative bias after it. */
+  cumulative: number;
+  elapsed_s: number;
+}
+
 export interface SnapMeta {
   tag: string;
   start_time: string;
@@ -63,6 +78,16 @@ export interface SnapMeta {
   /** Simulation profile name used for the run, if the gg CLI recorded one. */
   profile_name?: string;
   profile_scale?: number;
+  /**
+   * Cumulative live-control bias at the end of the run. gg v1.3+ always writes
+   * it (even `0`); older snapshots never have it — which is how "no manual
+   * changes" is told apart from "not recorded". Read via `readControlData`.
+   */
+  final_bias?: number | null;
+  /** Omitted when no marks were dropped; treat `null`/`[]` as absent. */
+  marks?: SnapMark[] | null;
+  /** Omitted when bias was never touched; treat `null`/`[]` as absent. */
+  bias_events?: SnapBiasEvent[] | null;
 }
 
 export interface SnapModel {

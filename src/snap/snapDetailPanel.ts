@@ -33,6 +33,7 @@ export function getExtensionUri(): vscode.Uri {
 
 const SNAP_VIEW_COLUMNS_KEY = 'gg.snapView.columns';
 const SNAP_DIFF_COLUMNS_KEY = 'gg.snapDiff.columns';
+const MANUAL_CHANGES_COLLAPSED_KEY = 'gg.snapView.manualChangesCollapsed';
 
 /** Column ids the user last enabled in the snap view table, or undefined if never set. */
 export function getSnapViewColumnPrefs(): string[] | undefined {
@@ -41,6 +42,15 @@ export function getSnapViewColumnPrefs(): string[] | undefined {
 
 export function setSnapViewColumnPrefs(columns: string[]): void {
   void _context?.globalState.update(SNAP_VIEW_COLUMNS_KEY, columns);
+}
+
+/** Whether the user last collapsed the Snap View's "Manual changes" section (default: expanded). */
+export function getManualChangesCollapsed(): boolean {
+  return _context?.globalState.get<boolean>(MANUAL_CHANGES_COLLAPSED_KEY, false) ?? false;
+}
+
+export function setManualChangesCollapsed(collapsed: boolean): void {
+  void _context?.globalState.update(MANUAL_CHANGES_COLLAPSED_KEY, collapsed);
 }
 
 /** Column ids the user last enabled in the snap diff table, or undefined if never set. */

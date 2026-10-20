@@ -26,7 +26,7 @@ function parseVersion(raw: string): string {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Manages the Gopher-Glide entry in the VS Code status bar.
+ * Manages the Gopher Glide entry in the VS Code status bar.
  *
  * States
  * ──────
@@ -48,7 +48,7 @@ export class StatusBarManager implements vscode.Disposable {
       vscode.StatusBarAlignment.Right,
       /* priority */ 500,
     );
-    this._item.name = 'Gopher-Glide';
+    this._item.name = 'Gopher Glide';
     this._item.show();
 
     // Show loading immediately — refresh() will update it
@@ -69,7 +69,7 @@ export class StatusBarManager implements vscode.Disposable {
   /** Shown while an install or update-check is in progress. */
   setLoading(): void {
     this._item.text             = '$(loading~spin) gg';
-    this._item.tooltip          = 'Gopher-Glide — checking binary…';
+    this._item.tooltip          = 'Gopher Glide — checking binary…';
     this._item.command          = undefined;
     this._item.backgroundColor  = undefined;
     this._item.color            = undefined;
@@ -97,7 +97,7 @@ export class StatusBarManager implements vscode.Disposable {
   setNotFound(): void {
     this._item.text             = '$(warning) gg: not found';
     this._item.tooltip          = new vscode.MarkdownString(
-      '**Gopher-Glide** — `gg` binary not found.\n\n' +
+      '**Gopher Glide** — `gg` binary not found.\n\n' +
       'Click to trigger auto-install, or set `gg.binaryPath` in Settings.',
     );
     this._item.command          = 'gg.checkForUpdates';
@@ -109,7 +109,7 @@ export class StatusBarManager implements vscode.Disposable {
   setError(message: string): void {
     this._item.text             = '$(error) gg: error';
     this._item.tooltip          = new vscode.MarkdownString(
-      `**Gopher-Glide** — error detecting \`gg\`:\n\n\`${message}\`\n\n` +
+      `**Gopher Glide** — error detecting \`gg\`:\n\n\`${message}\`\n\n` +
       'Click to open Settings.',
     );
     this._item.command          = {
@@ -163,7 +163,7 @@ export class StatusBarManager implements vscode.Disposable {
 
   private _readyTooltip(version: string): vscode.MarkdownString {
     const md = new vscode.MarkdownString(
-      `**Gopher-Glide** — \`gg ${version}\` is active.\n\n` +
+      `**Gopher Glide** — \`gg ${version}\` is active.\n\n` +
       `Click to check for updates.`,
     );
     md.isTrusted = true;
