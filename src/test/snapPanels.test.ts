@@ -143,6 +143,18 @@ const FAKE_WEBVIEW = {
 // and `pretest` builds dist/ before the test run.
 const FAKE_EXTENSION_URI = vscode.Uri.file(path.join(__dirname, '..', '..'));
 
+function snapWithMeta(tag: string, startTime: string, over: Partial<LoadedSnap['meta']>): LoadedSnap {
+  const base = makeSnap(tag, startTime);
+  return { ...base, meta: { ...base.meta, ...over } };
+}
+
+const ANNOTATED = snapWithMeta('annotated', '2026-10-13T23:10:12Z', {
+  end_time: '2026-10-13T23:10:26Z',
+  final_bias: 15,
+  marks: [{ label: 'cache-warm', elapsed_s: 6 }],
+  bias_events: [{ amount: 15, cumulative: 15, elapsed_s: 3 }],
+});
+
 suite('buildSnapViewHtml', () => {
   test('contains the snapshot tag in the output', () => {
     const snap = makeSnap('v2.0', '2026-06-01T10:00:00Z');
@@ -164,6 +176,56 @@ suite('buildSnapViewHtml', () => {
     const html = buildSnapViewHtml(FAKE_WEBVIEW, FAKE_EXTENSION_URI, makeSnap('t', '2026-01-01T00:00:00Z'), 't');
     assert.ok(!html.includes('{{'), 'found an unresolved template placeholder');
   });
+
+  suite('manual changes', () => {
+    test('a snapshot with marks and bias events gets the collapsible section, open by default', () => {
+      const html = buildSnapViewHtml(FAKE_WEBVIEW, FAKE_EXTENSION_URI, ANNOTATED, 'annotated');
+      assert.ok(html.includes('id="manualChanges" open'));
+      assert.ok(html.includes('cache-warm'));
+      assert.ok(!html.includes('{{'));
+    });
+
+    test('the remembered collapsed state is honoured', () => {
+      const html = buildSnapViewHtml(FAKE_WEBVIEW, FAKE_EXTENSION_URI, ANNOTATED, 'annotated', undefined, true);
+      assert.ok(html.includes('id="manualChanges">'));
+      assert.ok(!html.includes('id="manualChanges" open'));
+    });
+
+    test('the section sits between the header and the endpoint split', () => {
+      const html = buildSnapViewHtml(FAKE_WEBVIEW, FAKE_EXTENSION_URI, ANNOTATED, 'annotated');
+      assert.ok(html.indexOf('class="header"') < html.indexOf('id="manualChanges"'));
+      assert.ok(html.indexOf('id="manualChanges"') < html.indexOf('id="splitPane"'));
+    });
+
+    test('a pre-1.3 snapshot shows only the one-line "not recorded" note', () => {
+      const html = buildSnapViewHtml(FAKE_WEBVIEW, FAKE_EXTENSION_URI, makeSnap('old', '2026-01-01T00:00:00Z'), 'old');
+      assert.ok(html.includes('not recorded (needs gg v1.3.0+)'));
+      assert.ok(!html.includes('<details'));
+    });
+
+    test('a v1.3 snapshot with no activity shows the one-line "none" note', () => {
+      const html = buildSnapViewHtml(FAKE_WEBVIEW, FAKE_EXTENSION_URI, snapWithMeta('quiet', '2026-01-01T00:00:00Z', { final_bias: 0 }), 'quiet');
+      assert.ok(html.includes('No marks or bias changes during this run'));
+      assert.ok(!html.includes('<details'));
+    });
+
+    test('a label that looks like a template placeholder is shown literally, not expanded', () => {
+      const tricky = snapWithMeta('tricky', '2026-01-01T00:00:00Z', {
+        final_bias: 0, marks: [{ label: '{{TABLE_ROWS}} {{EPS_JSON}} {{TAG}}', elapsed_s: 1 }],
+      });
+      const html = buildSnapViewHtml(FAKE_WEBVIEW, FAKE_EXTENSION_URI, tricky, 'tricky');
+      assert.ok(html.includes('{{TABLE_ROWS}} {{EPS_JSON}} {{TAG}}'));
+    });
+
+    test('mark labels cannot inject markup, even containing replacement patterns', () => {
+      const evil = snapWithMeta('evil', '2026-01-01T00:00:00Z', {
+        final_bias: 0, marks: [{ label: '<script>alert(1)</script> $& $1 $`', elapsed_s: 1 }],
+      });
+      const html = buildSnapViewHtml(FAKE_WEBVIEW, FAKE_EXTENSION_URI, evil, 'evil');
+      assert.ok(!html.includes('<script>alert(1)'));
+      assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt; $&amp; $1 $`'));
+    });
+  });
 });
 
 suite('buildSnapDiffHtml', () => {
@@ -181,5 +243,31 @@ suite('buildSnapDiffHtml', () => {
   test('produces no unresolved template placeholders', () => {
     const html = buildSnapDiffHtml(FAKE_WEBVIEW, FAKE_EXTENSION_URI, BASELINE, COMPARE, 'v1.0', 'v1.1');
     assert.ok(!html.includes('{{'));
+  });
+
+  suite('manual changes notice', () => {
+    test('no notice when neither snapshot recorded marks or bias changes (the dialog is unchanged)', () => {
+      const html = buildSnapDiffHtml(FAKE_WEBVIEW, FAKE_EXTENSION_URI, BASELINE, COMPARE, 'v1.0', 'v1.1');
+      assert.ok(!html.includes('manualChangesNotice'));
+    });
+
+    test('a notice naming each side when only the target had manual changes', () => {
+      const html = buildSnapDiffHtml(FAKE_WEBVIEW, FAKE_EXTENSION_URI, BASELINE, ANNOTATED, 'v1.0', 'annotated');
+      assert.ok(html.includes('id="manualChangesNotice"'));
+      assert.ok(html.includes('baseline had no bias changes or marks; target had 1 bias change (final +15) and 1 mark.'));
+      assert.ok(!html.includes('{{'));
+    });
+
+    test('also shown alongside the configuration-mismatch warning, which keeps priority', () => {
+      const a = snapWithMeta('a', '2026-06-01T10:00:00Z', { config_hash: 'aaa' });
+      const b = snapWithMeta('b', '2026-06-02T10:00:00Z', { config_hash: 'bbb', final_bias: 5, bias_events: [{ amount: 5, cumulative: 5, elapsed_s: 1 }] });
+      const html = buildSnapDiffHtml(FAKE_WEBVIEW, FAKE_EXTENSION_URI, a, b, 'a', 'b');
+      assert.ok(html.indexOf('warning-banner') < html.indexOf('manualChangesNotice'));
+    });
+
+    test('the notice is shown whichever way the two snapshots are passed (oldest is always the baseline)', () => {
+      const html = buildSnapDiffHtml(FAKE_WEBVIEW, FAKE_EXTENSION_URI, ANNOTATED, BASELINE, 'annotated', 'v1.0');
+      assert.ok(html.includes('manualChangesNotice'));
+    });
   });
 });

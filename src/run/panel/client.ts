@@ -1,4 +1,14 @@
 import type { RunPanelState } from './panel';
+import {
+  annotationAt,
+  buildControlBar,
+  buildStatusText,
+  buildStopButton,
+  chartPeak,
+  computeAxis,
+  formatClock,
+  layoutAnnotations,
+} from './runView';
 
 declare global {
   interface Window {
@@ -9,37 +19,48 @@ declare global {
 const vscodeApi = acquireVsCodeApi<RunPanelState>();
 let state: RunPanelState = window.__GG_INIT__;
 
-document.getElementById('stopBtn')!.addEventListener('click', () => {
+/** When the run entered 'stopping' (client clock), for the Stop → Stopping… → Force Stop label. */
+let stoppingSinceMs: number | undefined = state.status === 'stopping' ? Date.now() : undefined;
+
+const byId = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
+
+byId('stopBtn').addEventListener('click', () => {
   vscodeApi.postMessage({ command: 'stop' });
+});
+document.querySelectorAll<HTMLButtonElement>('.btn-stepper[data-delta]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    vscodeApi.postMessage({ command: 'bias', amount: Number(btn.dataset.delta) });
+  });
+});
+byId('biasReset').addEventListener('click', () => {
+  vscodeApi.postMessage({ command: 'biasReset' });
+});
+byId('dropMarkBtn').addEventListener('click', () => {
+  vscodeApi.postMessage({ command: 'requestMark' });
+});
+byId('upgradeBtn').addEventListener('click', () => {
+  vscodeApi.postMessage({ command: 'upgrade' });
 });
 
 window.addEventListener('message', (event: MessageEvent<{ type?: string; state?: RunPanelState }>) => {
   const msg = event.data;
   if (msg && msg.type === 'state' && msg.state) {
+    const wasStopping = state.status === 'stopping';
     state = msg.state;
+    if (state.status !== 'stopping') {
+      stoppingSinceMs = undefined;
+    } else if (!wasStopping || stoppingSinceMs === undefined) {
+      stoppingSinceMs = Date.now();
+    }
     render();
   }
 });
 
-function statusLabel(s: RunPanelState): string {
-  switch (s.status) {
-    case 'running': return 'RUNNING';
-    case 'stopping': return 'STOPPING';
-    case 'stopped': return 'STOPPED';
-    case 'finished': return 'FINISHED';
-    case 'interrupted': return 'INTERRUPTED';
-    case 'error': return 'ERROR';
-    default: return 'IDLE';
-  }
-}
-
 function formatElapsed(s: RunPanelState): string {
   if (s.startedAtMs === undefined) { return ''; }
-  const endMs = (s.status === 'running') ? Date.now() : (s.startedAtMs + (s.points.length ? s.points[s.points.length - 1].elapsedSec * 1000 : 0));
-  const totalSec = Math.max(0, Math.floor((endMs - s.startedAtMs) / 1000));
-  const m = Math.floor(totalSec / 60).toString().padStart(2, '0');
-  const sec = (totalSec % 60).toString().padStart(2, '0');
-  return m + ':' + sec;
+  const live = s.status === 'running' || s.status === 'stopping';
+  const endMs = live ? Date.now() : (s.startedAtMs + (s.points.length ? s.points[s.points.length - 1].elapsedSec * 1000 : 0));
+  return formatClock((endMs - s.startedAtMs) / 1000);
 }
 
 function setMetric(id: string, value: unknown): void {
@@ -90,40 +111,52 @@ function renderTimeline(container: HTMLElement, s: RunPanelState): void {
   }
 }
 
+function cssVar(name: string, fallback: string): string {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+}
+
+/** Last drawn annotation positions, for the hover tooltip. */
+let placedAnnotations: ReturnType<typeof layoutAnnotations> = { marks: [], ticks: [] };
+
 function drawChart(canvas: HTMLCanvasElement, s: RunPanelState): void {
   const ctx = canvas.getContext('2d')!;
   const w = canvas.width = canvas.clientWidth;
   const h = canvas.height = canvas.clientHeight;
   ctx.clearRect(0, 0, w, h);
+  placedAnnotations = { marks: [], ticks: [] };
 
-  const points = s.points;
-  if (!points.length) { return; }
+  const axis = computeAxis(s);
+  if (!axis) { return; }
 
-  const axisColor = getComputedStyle(document.documentElement).getPropertyValue('--vscode-descriptionForeground').trim() || '#888';
+  const axisColor = cssVar('--vscode-descriptionForeground', '#888');
+  const markColor = cssVar('--vscode-charts-yellow', '#d29922');
+  const upColor = cssVar('--vscode-charts-green', '#3fb950');
+  const downColor = cssVar('--vscode-charts-red', '#f85149');
+
   const padding = { left: 40, right: 10, top: 10, bottom: 10 };
   const plotW = w - padding.left - padding.right;
+
+  ctx.font = '10px sans-serif';
+  placedAnnotations = layoutAnnotations({
+    marks: s.marks,
+    biasEvents: s.biasEvents,
+    axis,
+    plotLeft: padding.left,
+    plotWidth: plotW,
+    measure: (text) => ctx.measureText(text).width,
+  });
+  const labelRows = placedAnnotations.marks.reduce((m, p) => Math.max(m, p.row + 1), 0);
+  padding.top += labelRows * 12; // headroom for staggered mark labels
   const plotH = h - padding.top - padding.bottom;
 
-  let peak = (s.stages || []).reduce((m, st) => Math.max(m, st.target_rps || 0), 0);
-  if (!peak) {
-    peak = points.reduce((m, p) => Math.max(m, p.actualRps, p.targetRps), 10);
-  }
+  const peak = chartPeak(s);
+  const { visible, xOffset, xMax } = axis;
 
-  let visible = points;
-  let xMax = s.totalDurationSec;
-  let xOffset = 0;
-  if (!xMax) {
-    visible = points.slice(-60);
-    xOffset = visible[0].elapsedSec;
-    xMax = Math.max(1, visible[visible.length - 1].elapsedSec - xOffset);
-  }
-
-  function xPos(elapsedSec: number): number { return padding.left + ((elapsedSec - xOffset) / xMax!) * plotW; }
+  function xPos(elapsedSec: number): number { return padding.left + ((elapsedSec - xOffset) / xMax) * plotW; }
   function yPos(value: number): number { return padding.top + plotH - (Math.min(value, peak) / peak) * plotH; }
 
   ctx.strokeStyle = 'rgba(128,128,128,0.3)';
   ctx.fillStyle = axisColor;
-  ctx.font = '10px sans-serif';
   [0, 0.5, 1].forEach((frac) => {
     const y = padding.top + plotH - frac * plotH;
     ctx.beginPath();
@@ -152,34 +185,105 @@ function drawChart(canvas: HTMLCanvasElement, s: RunPanelState): void {
     if (i === 0) { ctx.moveTo(x, y); } else { ctx.lineTo(x, y); }
   });
   ctx.stroke();
+
+  // Mark lines: dashed verticals with a (staggered) label at the top.
+  ctx.lineWidth = 1;
+  placedAnnotations.marks.forEach((m) => {
+    ctx.strokeStyle = markColor;
+    ctx.fillStyle = markColor;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(m.x, padding.top - 2);
+    ctx.lineTo(m.x, padding.top + plotH);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const labelX = m.labelOnLeft ? m.x - 4 - m.labelWidth : m.x + 4;
+    ctx.fillText(m.text, labelX, 10 + m.row * 12 + 8);
+  });
+
+  // Bias ticks: a short bar across the target line where each change landed.
+  ctx.setLineDash([]);
+  ctx.lineWidth = 2;
+  placedAnnotations.ticks.forEach((t) => {
+    let nearest = visible[0];
+    for (const p of visible) {
+      if (Math.abs(xPos(p.elapsedSec) - t.x) < Math.abs(xPos(nearest.elapsedSec) - t.x)) { nearest = p; }
+    }
+    const y = yPos(nearest.targetRps);
+    ctx.strokeStyle = t.amount > 0 ? upColor : downColor;
+    ctx.beginPath();
+    ctx.moveTo(t.x, y - 6);
+    ctx.lineTo(t.x, y + 6);
+    ctx.stroke();
+  });
+}
+
+function paintDynamic(): void {
+  byId('elapsedText').textContent = formatElapsed(state);
+  const stop = buildStopButton(state, stoppingSinceMs === undefined ? 0 : Date.now() - stoppingSinceMs);
+  const stopBtn = byId<HTMLButtonElement>('stopBtn');
+  stopBtn.textContent = stop.label;
+  stopBtn.disabled = !stop.enabled;
+  stopBtn.title = stop.title ?? '';
+  stopBtn.classList.toggle('force', stop.label === 'Force Stop');
+}
+
+function paintControls(): void {
+  const bar = buildControlBar(state);
+
+  byId('liveControlBar').hidden = !bar.showBar;
+  const badge = byId('biasBadge');
+  badge.textContent = bar.biasText;
+  badge.className = 'bias-badge ' + bar.biasClass;
+  document.querySelectorAll<HTMLButtonElement>('.btn-stepper[data-delta]').forEach((btn) => {
+    btn.disabled = !bar.steppersEnabled;
+  });
+  byId<HTMLButtonElement>('biasReset').disabled = !bar.resetEnabled;
+  byId<HTMLButtonElement>('dropMarkBtn').disabled = !bar.markEnabled;
+  const lastMark = byId('lastMark');
+  lastMark.textContent = bar.lastMarkText;
+  lastMark.title = bar.lastMarkTitle;
+  byId('controlNote').textContent = bar.noteText;
+
+  byId('legacyBanner').hidden = !bar.showLegacyBanner;
+  byId('legacyVersionText').textContent = bar.legacyVersionText;
+  const upgradeBtn = byId<HTMLButtonElement>('upgradeBtn');
+  upgradeBtn.hidden = bar.upgrade === undefined;
+  if (bar.upgrade) {
+    upgradeBtn.textContent = bar.upgrade.label;
+    upgradeBtn.disabled = !bar.upgrade.enabled;
+    upgradeBtn.title = bar.upgrade.title ?? '';
+  }
 }
 
 function render(): void {
-  document.getElementById('statusDot')!.className = 'status-dot status-' + state.status;
-  document.getElementById('statusText')!.textContent = statusLabel(state);
-  document.getElementById('profileText')!.textContent = state.profile ? ('profile: ' + state.profile) : '';
-  document.getElementById('elapsedText')!.textContent = formatElapsed(state);
-  (document.getElementById('stopBtn') as HTMLButtonElement).disabled = state.status !== 'running';
+  byId('statusDot').className = 'status-dot status-' + state.status;
+  byId('statusText').textContent = buildStatusText(state);
+  byId('profileText').textContent = state.profile ? ('profile: ' + state.profile) : '';
+  paintDynamic();
+  paintControls();
 
   setMetric('targetRps', state.targetRps);
   setMetric('actualRps', state.actualRps);
-  document.getElementById('metric-actualRps')!.className = 'metric-value ' + actualRpsClass(state);
+  byId('metric-actualRps').className = 'metric-value ' + actualRpsClass(state);
   setMetric('errorRate', state.errorRate !== undefined ? (state.errorRate * 100).toFixed(2) + '%' : undefined);
-  document.getElementById('metric-errorRate')!.className = 'metric-value ' + (state.errorRate ? 'metric-bad' : '');
+  byId('metric-errorRate').className = 'metric-value ' + (state.errorRate ? 'metric-bad' : '');
   setMetric('totalRequests', state.totalRequests);
   setMetric('latency', state.p50 !== undefined
     ? (fmtMs(state.p50) + ' / ' + fmtMs(state.p95) + ' / ' + fmtMs(state.p99) + ' ms')
     : undefined);
 
-  const snapEl = document.getElementById('snapMessage')!;
-  if (state.snapMessage) {
+  // The snapshot status line: from a `snap` event, or — for a clean stop — gg's closing message.
+  const snapText = state.snapMessage || (state.status === 'stopped' ? state.message : undefined);
+  const snapEl = byId('snapMessage');
+  if (snapText) {
     snapEl.style.display = 'block';
-    snapEl.textContent = state.snapMessage;
+    snapEl.textContent = snapText;
   } else {
     snapEl.style.display = 'none';
   }
 
-  const errorEl = document.getElementById('errorBanner')!;
+  const errorEl = byId('errorBanner');
   if (state.status === 'error' && (state.message || (state.stderrTail && state.stderrTail.length))) {
     errorEl.style.display = 'block';
     errorEl.textContent = [state.message, ...(state.stderrTail || [])].filter(Boolean).join('\n');
@@ -187,14 +291,20 @@ function render(): void {
     errorEl.style.display = 'none';
   }
 
-  renderTimeline(document.getElementById('timeline')!, state);
-  drawChart(document.getElementById('rpsChart') as HTMLCanvasElement, state);
+  renderTimeline(byId('timeline'), state);
+  drawChart(byId<HTMLCanvasElement>('rpsChart'), state);
 }
 
+byId('rpsChart').addEventListener('mousemove', (e: MouseEvent) => {
+  const canvas = e.currentTarget as HTMLCanvasElement;
+  canvas.title = annotationAt(placedAnnotations, e.offsetX) ?? '';
+});
+
+// Keeps the clock and the Stop button's Stopping… → Force Stop flip current between state messages.
 setInterval(() => {
-  if (state.status === 'running') {
-    document.getElementById('elapsedText')!.textContent = formatElapsed(state);
+  if (state.status === 'running' || state.status === 'stopping') {
+    paintDynamic();
   }
-}, 1000);
+}, 250);
 
 render();

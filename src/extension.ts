@@ -43,7 +43,10 @@ export function activate(context: vscode.ExtensionContext) {
 	//     as a WebviewView docked in the bottom panel (see contributes.views in
 	//     package.json), not an editor tab, so it doesn't compete for tab space
 	//     and survives being hidden via retainContextWhenHidden.
-	const runPanel = new RunPanel(runner, context.extensionUri);
+	const runPanel = new RunPanel(runner, context.extensionUri, {
+		resolveVersion: (bin) => installer.getInstalledGgVersion(bin),
+		resolveUpgradeAction: (bin) => installer.getUpgradeAction(bin),
+	});
 	context.subscriptions.push(runPanel);
 	context.subscriptions.push(
 		vscode.window.registerWebviewViewProvider(RunPanel.VIEW_ID, runPanel, {

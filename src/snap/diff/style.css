@@ -1,6 +1,7 @@
 * { box-sizing: border-box; }
 body { font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); background: var(--vscode-editor-background); margin: 0; padding: 16px; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
 
+.notice-banner { background-color: var(--vscode-inputValidation-infoBackground, rgba(88, 166, 255, 0.1)); color: var(--vscode-foreground); border: 1px solid var(--vscode-inputValidation-infoBorder, #58a6ff); padding: 8px 12px; font-size: 12px; border-radius: 4px; margin-bottom: 12px; }
 .warning-banner { background-color: #382c10; color: #e3b341; border: 1px solid #845306; padding: 8px 12px; font-size: 12px; border-radius: 4px; margin-bottom: 12px; }
 
 .diff-header-table { width: 100%; border-collapse: collapse; margin-bottom: 12px; font-size: 12px; }

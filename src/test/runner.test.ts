@@ -21,6 +21,15 @@ async function waitFor(predicate: () => boolean, timeoutMs = 5000): Promise<void
   }
 }
 
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 suite('consumeHeartbeatLines', () => {
   test('parses complete JSON lines and buffers the trailing incomplete one', () => {
     const { payloads, remainder } = consumeHeartbeatLines(
@@ -124,21 +133,28 @@ suite('GgRunner', () => {
     assert.ok(info.code !== 0 || info.signal !== null);
   });
 
-  test('starting a new run kills the previous process', async function () {
+  test('starting a new run stops the previous process and reports only the new run\'s exit', async function () {
     this.timeout(8000);
     const runner = new GgRunner();
     const exits: RunExitInfo[] = [];
+    const pids: number[] = [];
     runner.onExit((info) => exits.push(info));
+    runner.onHeartbeat((p) => { if (p.profile) { pids.push(Number(p.profile)); } });
 
-    runner.start(process.execPath, ['-e', 'setInterval(() => {}, 1000);']);
-    await waitFor(() => runner.isRunning);
+    // Reports its pid, then idles until signalled.
+    runner.start(process.execPath, ['-e',
+      'console.log(JSON.stringify({ time: "t", event: "started", profile: String(process.pid) })); setInterval(() => {}, 1000);']);
+    await waitFor(() => pids.length === 1);
 
     runner.start(process.execPath, ['-e', 'console.log(JSON.stringify({ time: "t", event: "finished" }));']);
-    await waitFor(() => exits.length >= 2, 8000);
+    await waitFor(() => exits.length >= 1, 8000);
 
-    // First process never exits on its own — reaching 2 exits at all proves it was killed.
-    assert.strictEqual(exits.length, 2);
-    assert.strictEqual(exits[1].code, 0);
+    // The first process never exits on its own: it only dies because the new run stopped it.
+    await waitFor(() => !isAlive(pids[0]), 8000);
+    // Its exit is the old run's business, not the new run's: exactly one exit is reported.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.strictEqual(exits.length, 1);
+    assert.strictEqual(exits[0].code, 0);
   });
 
   test('emits a spawnError when the binary cannot be found', async function () {
@@ -312,5 +328,176 @@ suite('isCommandError / isTerminal', () => {
     assert.deepStrictEqual(stream.map(isTerminal).lastIndexOf(true), stream.length - 1);
     assert.strictEqual(stream.filter(isTerminal).length, 1);
     assert.strictEqual(stream.filter(isCommandError).length, 4);
+  });
+});
+
+suite('GgRunner.onStarting', () => {
+  test('fires once per start with the binary path, before the process spawns or emits anything', async function () {
+    this.timeout(5000);
+    const runner = new GgRunner();
+    const log: string[] = [];
+    runner.onStarting((info) => log.push(`starting:${info.binaryPath}`));
+    runner.onHeartbeat((p) => log.push(`heartbeat:${p.event}`));
+
+    const exited = new Promise<RunExitInfo>((resolve) => runner.onExit(resolve));
+    runner.start(process.execPath, ['-e', 'console.log(JSON.stringify({ time: "t", event: "started" }))']);
+    assert.deepStrictEqual(log, [`starting:${process.execPath}`], 'emitted synchronously, before any output');
+    await exited;
+    assert.deepStrictEqual(log, [`starting:${process.execPath}`, 'heartbeat:started']);
+  });
+
+  test('fires for a binary that cannot be spawned, before the spawn error', async function () {
+    this.timeout(5000);
+    const runner = new GgRunner();
+    const log: string[] = [];
+    runner.onStarting((info) => log.push(`starting:${info.binaryPath}`));
+    const failed = new Promise<void>((resolve) => runner.onSpawnError(() => { log.push('spawnError'); resolve(); }));
+    runner.start('/definitely/not/a/gg', []);
+    await failed;
+    assert.deepStrictEqual(log, ['starting:/definitely/not/a/gg', 'spawnError']);
+  });
+
+  test('fires again for a restart, and stops after unsubscribe', async function () {
+    this.timeout(5000);
+    const runner = new GgRunner();
+    const seen: string[] = [];
+    const off = runner.onStarting((info) => seen.push(info.binaryPath));
+    const idle = ['-e', 'setTimeout(() => {}, 30000)'];
+
+    runner.start(process.execPath, idle);
+    runner.start(process.execPath, idle);
+    assert.strictEqual(seen.length, 2);
+
+    off();
+    runner.start(process.execPath, idle);
+    assert.strictEqual(seen.length, 2);
+    runner.stop();
+  });
+});
+
+suite('GgRunner run isolation', () => {
+  /**
+   * Run A: reports its pid, then on SIGINT/SIGTERM keeps running (ignoring both,
+   * so its own escalation timer fires), emits a late event, and exits with code 7
+   * ~1s later. If anything from A leaked into B's run it would show up as a
+   * "late" heartbeat, an exit with code 7, or B being killed.
+   */
+  const RUN_A = `
+    const emit = (o) => console.log(JSON.stringify({ time: 't', ...o }));
+    process.on('SIGINT', () => setTimeout(() => emit({ event: 'heartbeat', profile: 'A-late' }), 250));
+    process.on('SIGTERM', () => {});
+    setTimeout(() => process.exit(7), 1200);
+    setInterval(() => {}, 1000);
+    emit({ event: 'started', profile: 'A' });
+  `;
+  /** Run B: alive for ~1.6s (longer than everything A does), then finishes cleanly. */
+  const RUN_B = `
+    const emit = (o) => console.log(JSON.stringify({ time: 't', ...o }));
+    emit({ event: 'started', profile: 'B' });
+    setTimeout(() => { emit({ event: 'finished' }); }, 1600);
+  `;
+
+  test('a superseded run\'s late output and exit never reach subscribers, and its kill timer never touches the new run', async function () {
+    this.timeout(10_000);
+    // 100 ms escalation: A's SIGTERM timer fires well inside B's lifetime.
+    const runner = new GgRunner({ gracefulStopTimeoutMs: 100 });
+    const profiles: Array<string | undefined> = [];
+    const exits: RunExitInfo[] = [];
+    runner.onHeartbeat((p) => profiles.push(`${p.event}:${p.profile ?? ''}`));
+    runner.onExit((info) => exits.push(info));
+
+    runner.start(process.execPath, ['-e', RUN_A]);
+    await waitFor(() => profiles.includes('started:A'));
+
+    runner.start(process.execPath, ['-e', RUN_B]);
+    await waitFor(() => profiles.includes('started:B'));
+
+    // Let A's SIGTERM timer (100 ms), its late event (~250 ms) and its exit (1.2 s) all happen.
+    await new Promise((resolve) => setTimeout(resolve, 1400));
+    assert.strictEqual(runner.isRunning, true, 'B must still be running — A\'s timer/exit must not have touched it');
+    assert.strictEqual(exits.length, 0, 'A\'s exit (code 7) must not be reported');
+    assert.ok(!profiles.includes('heartbeat:A-late'), 'A\'s late output must be dropped');
+
+    await waitFor(() => exits.length === 1, 5000);
+    assert.strictEqual(exits[0].code, 0, 'the only exit is B\'s clean one');
+    assert.deepStrictEqual(profiles, ['started:A', 'started:B', 'finished:']);
+    assert.strictEqual(runner.isRunning, false);
+  });
+
+  test('a superseded run\'s spawn error is dropped', async function () {
+    this.timeout(5000);
+    const runner = new GgRunner();
+    const errors: Error[] = [];
+    runner.onSpawnError((e) => errors.push(e));
+    const exited = new Promise<RunExitInfo>((resolve) => runner.onExit(resolve));
+
+    // The second start() stops the first run in the same tick, before its spawn
+    // error is delivered. Signalling a never-spawned child must not reach kill(0, sig),
+    // which would signal this whole process group.
+    runner.start('/definitely/not/a/real/gg-binary-xyz', []);
+    runner.start(process.execPath, ['-e', 'setTimeout(() => {}, 300)']);
+    const info = await exited;
+
+    assert.strictEqual(info.code, 0);
+    assert.deepStrictEqual(errors, []);
+  });
+
+  test('stop() on the current run still delivers its remaining output and its exit', async function () {
+    this.timeout(8000);
+    const runner = new GgRunner();
+    const events: string[] = [];
+    runner.onHeartbeat((p) => events.push(`${p.event}`));
+    const exited = new Promise<RunExitInfo>((resolve) => runner.onExit(resolve));
+
+    runner.start(process.execPath, ['-e', `
+      process.on('SIGINT', () => { console.log(JSON.stringify({ time: 't', event: 'interrupted' })); process.exit(0); });
+      setInterval(() => {}, 1000);
+      console.log(JSON.stringify({ time: 't', event: 'started' }));
+    `]);
+    await waitFor(() => events.includes('started'));
+    runner.stop();
+
+    const info = await exited;
+    assert.strictEqual(info.code, 0);
+    assert.deepStrictEqual(events, ['started', 'interrupted']);
+    assert.strictEqual(runner.isRunning, false);
+  });
+
+  test('stop() escalates to SIGTERM after the configured timeout, on its own process only', async function () {
+    this.timeout(8000);
+    const runner = new GgRunner({ gracefulStopTimeoutMs: 150 });
+    const started = new Promise<void>((resolve) => runner.onHeartbeat(() => resolve()));
+    const exited = new Promise<RunExitInfo>((resolve) => runner.onExit(resolve));
+
+    // Ignores SIGINT; dies on the SIGTERM escalation.
+    runner.start(process.execPath, ['-e', `
+      process.on('SIGINT', () => {});
+      setInterval(() => {}, 1000);
+      console.log(JSON.stringify({ time: 't', event: 'started' }));
+    `]);
+    await started;
+    const t0 = Date.now();
+    runner.stop();
+    const info = await exited;
+
+    assert.strictEqual(info.signal, 'SIGTERM');
+    assert.ok(Date.now() - t0 >= 100, 'waited for the graceful window before escalating');
+  });
+
+  test('a stop timer is released when the process exits on its own', async function () {
+    this.timeout(5000);
+    const runner = new GgRunner({ gracefulStopTimeoutMs: 100 });
+    const exited = new Promise<RunExitInfo>((resolve) => runner.onExit(resolve));
+    runner.start(process.execPath, ['-e', 'process.on("SIGINT", () => process.exit(0)); setInterval(() => {}, 1000); console.log("{}")']);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    runner.stop();
+    await exited;
+
+    // Start a second run right after; a leaked timer from the first would SIGTERM it.
+    const second = new Promise<RunExitInfo>((resolve) => runner.onExit(resolve));
+    runner.start(process.execPath, ['-e', 'setTimeout(() => {}, 400)']);
+    const info = await second;
+    assert.strictEqual(info.code, 0);
+    assert.strictEqual(info.signal, null);
   });
 });

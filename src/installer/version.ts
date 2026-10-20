@@ -73,3 +73,12 @@ export class GgVersion {
     return this.prerelease ? `${core}-${this.prerelease}` : core;
   }
 }
+
+/**
+ * True when `latest` is strictly newer than `installed` (core version only).
+ * A local build that is equal to or newer than the latest release — including
+ * a `-dev` build of it — never counts as outdated, so it is never nagged to "update".
+ */
+export function isUpdateAvailable(installed: GgVersion, latest: GgVersion): boolean {
+  return installed.compare(latest) < 0;
+}

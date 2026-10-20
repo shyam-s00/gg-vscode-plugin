@@ -82,3 +82,36 @@ td.id-cell { font-family: var(--vscode-editor-font-family); font-size: 12px; }
 .bar-segment-500 { background: #f85149; }
 
 .empty { color: var(--vscode-descriptionForeground); font-style: italic; padding: 20px; font-size: 12px; text-align: center; }
+
+/* Manual changes (marks and bias changes recorded by live control) */
+.manual-changes, .mc-note { flex: none; margin-bottom: 12px; padding: 6px 10px 8px; border: 1px solid var(--vscode-panel-border); border-radius: 4px; background: var(--vscode-editorWidget-background); }
+.mc-note { padding: 6px 10px; font-size: 12px; color: var(--vscode-descriptionForeground); }
+.manual-changes > summary { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; cursor: pointer; list-style: none; user-select: none; }
+.manual-changes > summary::-webkit-details-marker { display: none; }
+.manual-changes > summary::before { content: '\25B6'; font-size: 9px; margin-right: 6px; color: var(--vscode-descriptionForeground); }
+.manual-changes[open] > summary::before { content: '\25BC'; }
+.mc-title { font-size: 11px; font-weight: 600; letter-spacing: 0.5px; margin-right: auto; }
+.mc-summary { font-size: 12px; color: var(--vscode-descriptionForeground); }
+.mc-body { display: flex; gap: 12px; margin-top: 8px; align-items: flex-start; flex-wrap: wrap; }
+.mc-list { flex: 1 1 320px; min-width: 240px; max-height: 144px; overflow: auto; border: 1px solid var(--vscode-panel-border); border-radius: 2px; background: var(--vscode-editor-background); }
+.mc-table { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
+.mc-table td { padding: 3px 8px; white-space: nowrap; }
+.mc-row + .mc-row td { border-top: 1px solid var(--vscode-panel-border); }
+.mc-time { color: var(--vscode-descriptionForeground); font-variant-numeric: tabular-nums; width: 52px; }
+.mc-kind { width: 62px; }
+.mc-detail { overflow: hidden; text-overflow: ellipsis; }
+.mc-total { width: 96px; color: var(--vscode-descriptionForeground); font-variant-numeric: tabular-nums; text-align: right; }
+.mc-tag { font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 8px; color: var(--vscode-editor-background); }
+.mc-tag-mark { background: var(--vscode-charts-yellow, #d29922); }
+.mc-tag-bias { background: var(--vscode-charts-blue, #58a6ff); }
+.mc-tiles { flex: 0 1 300px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+/* Side by side, the list is exactly as tall as the figures beside it (it scrolls if it has more rows).
+   `height: 0; min-height: 100%` stops the list from setting the row height itself. */
+@media (min-width: 640px) {
+  .mc-body.has-tiles { display: grid; grid-template-columns: minmax(240px, 1fr) minmax(260px, 300px); align-items: stretch; }
+  .mc-body.has-tiles .mc-list { height: 0; min-height: 100%; max-height: none; }
+}
+.mc-tile { border: 1px solid var(--vscode-panel-border); border-radius: 4px; padding: 6px 8px; background: var(--vscode-editor-background); }
+.mc-tile-label { font-size: 10px; font-weight: 600; letter-spacing: 0.5px; color: var(--vscode-descriptionForeground); }
+.mc-tile-value { font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.mc-tile-detail { font-size: 11px; color: var(--vscode-descriptionForeground); }

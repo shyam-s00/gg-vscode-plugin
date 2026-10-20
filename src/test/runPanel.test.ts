@@ -3,8 +3,21 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 
-import { applyExit, applyHeartbeat, applySpawnError, createEmptyState, renderHtml, RunPanelState } from '../run/panel/panel';
-import { HeartbeatPayload, RunExitInfo } from '../run/runner';
+import type { UpgradeAction } from '../installer/binarySource';
+import { GgVersion } from '../installer/version';
+import {
+  applyExit,
+  applyHeartbeat,
+  applyInstalledVersion,
+  applyRunStarting,
+  applySpawnError,
+  createEmptyState,
+  renderHtml,
+  RunPanel,
+  RunPanelState,
+} from '../run/panel/panel';
+import { GgRunner, HeartbeatPayload, RunExitInfo } from '../run/runner';
+import { createPanelWithFakeView } from './panelHarness';
 import { loadStream } from './streamFixtures';
 
 suite('runPanel state transitions', () => {
@@ -160,14 +173,14 @@ suite('runPanel state transitions', () => {
     }
 
     test('marks a still-running state finished on a clean exit', () => {
-      const info: RunExitInfo = { code: 0, signal: null, stderrTail: [] };
+      const info: RunExitInfo = { code: 0, signal: null, stderrTail: [], stopRequested: false };
       const next = applyExit(runningState(), info);
       assert.strictEqual(next.status, 'finished');
       assert.strictEqual(next.stderrTail, undefined);
     });
 
     test('marks a still-running state errored on a non-zero exit, with a code-based message', () => {
-      const info: RunExitInfo = { code: 1, signal: null, stderrTail: ['boom'] };
+      const info: RunExitInfo = { code: 1, signal: null, stderrTail: ['boom'], stopRequested: false };
       const next = applyExit(runningState(), info);
       assert.strictEqual(next.status, 'error');
       assert.strictEqual(next.message, 'gg exited with code 1');
@@ -175,7 +188,7 @@ suite('runPanel state transitions', () => {
     });
 
     test('uses a signal-based message when the process was killed by a signal', () => {
-      const info: RunExitInfo = { code: null, signal: 'SIGTERM', stderrTail: [] };
+      const info: RunExitInfo = { code: null, signal: 'SIGTERM', stderrTail: [], stopRequested: false };
       const next = applyExit(runningState(), info);
       assert.strictEqual(next.status, 'error');
       assert.strictEqual(next.message, 'gg exited via signal SIGTERM');
@@ -184,7 +197,7 @@ suite('runPanel state transitions', () => {
     test('does not override an already-terminal status from a heartbeat', () => {
       let state = runningState();
       state = applyHeartbeat(state, { time: 't', event: 'finished', message: 'done' });
-      const next = applyExit(state, { code: 0, signal: null, stderrTail: [] });
+      const next = applyExit(state, { code: 0, signal: null, stderrTail: [], stopRequested: false });
       assert.strictEqual(next.status, 'finished');
       assert.strictEqual(next.message, 'done');
     });
@@ -192,14 +205,14 @@ suite('runPanel state transitions', () => {
     test('still attaches stderrTail on non-zero exit even when status was already terminal', () => {
       let state = runningState();
       state = applyHeartbeat(state, { time: 't', event: 'error', message: 'gg-reported error' });
-      const next = applyExit(state, { code: 1, signal: null, stderrTail: ['panic: x'] });
+      const next = applyExit(state, { code: 1, signal: null, stderrTail: ['panic: x'], stopRequested: false });
       assert.strictEqual(next.status, 'error');
       assert.strictEqual(next.message, 'gg-reported error');
       assert.deepStrictEqual(next.stderrTail, ['panic: x']);
     });
 
     test('leaves an idle state alone on a clean exit (e.g. spawn never produced a started event)', () => {
-      const next = applyExit(createEmptyState(), { code: 0, signal: null, stderrTail: [] });
+      const next = applyExit(createEmptyState(), { code: 0, signal: null, stderrTail: [], stopRequested: false });
       assert.strictEqual(next.status, 'idle');
     });
   });
@@ -418,16 +431,16 @@ suite('runPanel state transitions', () => {
 
       test('process exit while stopping: clean exit -> stopped, failure -> error, stopPhase cleared', () => {
         const stopping = applyHeartbeat(live(), at('ack', { command: 'stop' }));
-        const clean = applyExit(stopping, { code: 0, signal: null, stderrTail: [] });
+        const clean = applyExit(stopping, { code: 0, signal: null, stderrTail: [], stopRequested: false });
         assert.strictEqual(clean.status, 'stopped');
         assert.strictEqual(clean.stopPhase, undefined);
-        const failed = applyExit(stopping, { code: null, signal: 'SIGKILL', stderrTail: [] });
+        const failed = applyExit(stopping, { code: null, signal: 'SIGKILL', stderrTail: [], stopRequested: false });
         assert.strictEqual(failed.status, 'error');
         assert.strictEqual(failed.message, 'gg exited via signal SIGKILL');
       });
 
       test('process exit after stopped leaves the status alone', () => {
-        const s = applyExit(applyHeartbeat(live(), at('stopped')), { code: 0, signal: null, stderrTail: [] });
+        const s = applyExit(applyHeartbeat(live(), at('stopped')), { code: 0, signal: null, stderrTail: [], stopRequested: false });
         assert.strictEqual(s.status, 'stopped');
       });
     });
@@ -472,6 +485,164 @@ suite('runPanel state transitions', () => {
         assert.strictEqual(s.bias, undefined);
         assert.strictEqual(s.status, 'finished');
         assert.deepStrictEqual(s.marks, []);
+      });
+    });
+  });
+
+  suite('installed version', () => {
+    test('applyRunStarting clears the previous binary version and nothing else', () => {
+      const before: RunPanelState = { ...createEmptyState(), status: 'finished', installedVersion: 'v1.2.0', totalRequests: 5 };
+      const after = applyRunStarting(before);
+      assert.strictEqual(after.installedVersion, undefined);
+      assert.strictEqual(after.status, 'finished');
+      assert.strictEqual(after.totalRequests, 5);
+    });
+
+    test('applyInstalledVersion sets or clears it', () => {
+      const s = applyInstalledVersion(createEmptyState(), 'v1.3.0');
+      assert.strictEqual(s.installedVersion, 'v1.3.0');
+      assert.strictEqual(applyInstalledVersion(s, undefined).installedVersion, undefined);
+    });
+
+    suite('upgrade action', () => {
+      const ACTION: UpgradeAction = {
+        kind: 'installManaged', source: 'path', label: 'Install managed gg', command: 'gg.checkForUpdates',
+        binaryPath: 'gg', blockedWhileRunning: false, hint: 'h',
+      };
+
+      test('applyRunStarting sets (or clears) the action', () => {
+        const withAction = applyRunStarting(createEmptyState(), ACTION);
+        assert.deepStrictEqual(withAction.upgradeAction, ACTION);
+        assert.strictEqual(applyRunStarting(withAction).upgradeAction, undefined);
+      });
+
+      test('`started` keeps the action (it describes the binary, not the run)', () => {
+        const s = applyHeartbeat(applyRunStarting(createEmptyState(), ACTION), { time: 't', event: 'started' }, 0);
+        assert.deepStrictEqual(s.upgradeAction, ACTION);
+      });
+    });
+
+    suite('RunPanel wiring', () => {
+      const SCRIPT = [
+        'console.log(JSON.stringify({ time: "t", event: "started" }));',
+        'console.log(JSON.stringify({ time: "t", event: "finished" }));',
+      ].join('\n');
+      function makePanel(runner: GgRunner, resolve?: (bin: string) => Promise<GgVersion | undefined>, resolveUpgradeAction?: (bin: string) => UpgradeAction) {
+        return createPanelWithFakeView(runner, { resolveVersion: resolve, resolveUpgradeAction });
+      }
+
+      async function runOnce(runner: GgRunner): Promise<void> {
+        await new Promise<void>((resolve) => {
+          const off = runner.onExit(() => { off(); resolve(); });
+          runner.start(process.execPath, ['-e', SCRIPT]);
+        });
+      }
+      const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 10));
+
+      function deferred<T>() {
+        let resolve!: (v: T) => void;
+        let reject!: (e: unknown) => void;
+        const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+        return { promise, resolve, reject };
+      }
+
+      test('looks up the version of the binary being started and keeps it through `started`', async () => {
+        const runner = new GgRunner();
+        const asked: string[] = [];
+        const { panel, posted } = makePanel(runner, async (bin) => { asked.push(bin); return GgVersion.parse('1.2.0'); });
+        await runOnce(runner);
+        await tick();
+        assert.deepStrictEqual(asked, [process.execPath]);
+        assert.strictEqual(panel.state.installedVersion, 'v1.2.0');
+        assert.strictEqual(panel.state.status, 'finished');
+        assert.strictEqual(posted[posted.length - 1].installedVersion, 'v1.2.0', 'the webview is told');
+        panel.dispose();
+      });
+
+      test('an unreadable version leaves installedVersion undefined and does not affect the run', async () => {
+        const runner = new GgRunner();
+        const { panel } = makePanel(runner, async () => undefined);
+        await runOnce(runner);
+        await tick();
+        assert.strictEqual(panel.state.installedVersion, undefined);
+        assert.strictEqual(panel.state.status, 'finished');
+        panel.dispose();
+      });
+
+      test('a failing lookup is swallowed', async () => {
+        const runner = new GgRunner();
+        const { panel } = makePanel(runner, () => Promise.reject(new Error('boom')));
+        await runOnce(runner);
+        await tick();
+        assert.strictEqual(panel.state.installedVersion, undefined);
+        assert.strictEqual(panel.state.status, 'finished');
+        panel.dispose();
+      });
+
+      test('resolves the upgrade action for the binary being started, keeps it through the run, and tells the webview', async () => {
+        const runner = new GgRunner();
+        const asked: string[] = [];
+        const action: UpgradeAction = {
+          kind: 'update', source: 'managed', label: 'Update gg', command: 'gg.checkForUpdates',
+          binaryPath: process.execPath, blockedWhileRunning: true, hint: 'h',
+        };
+        const { panel, posted } = makePanel(runner, undefined, (bin) => { asked.push(bin); return action; });
+        await runOnce(runner);
+        assert.deepStrictEqual(asked, [process.execPath]);
+        assert.deepStrictEqual(panel.state.upgradeAction, action);
+        assert.deepStrictEqual(posted[posted.length - 1].upgradeAction, action);
+        panel.dispose();
+      });
+
+      test('a throwing upgrade-action resolver is swallowed and the run proceeds', async () => {
+        const runner = new GgRunner();
+        const { panel } = makePanel(runner, undefined, () => { throw new Error('bad config'); });
+        await runOnce(runner);
+        assert.strictEqual(panel.state.upgradeAction, undefined);
+        assert.strictEqual(panel.state.status, 'finished');
+        panel.dispose();
+      });
+
+      test('works without a resolver', async () => {
+        const runner = new GgRunner();
+        const { panel } = makePanel(runner);
+        await runOnce(runner);
+        assert.strictEqual(panel.state.installedVersion, undefined);
+        assert.strictEqual(panel.state.status, 'finished');
+        panel.dispose();
+      });
+
+      test('a slow lookup from an older run cannot overwrite the newer run\'s version', async () => {
+        const runner = new GgRunner();
+        const lookups = [deferred<GgVersion | undefined>(), deferred<GgVersion | undefined>()];
+        let n = 0;
+        const { panel } = makePanel(runner, () => lookups[n++].promise);
+        await runOnce(runner);
+        await runOnce(runner);
+
+        lookups[1].resolve(GgVersion.parse('1.3.0'));
+        await tick();
+        lookups[0].resolve(GgVersion.parse('1.2.0'));
+        await tick();
+        assert.strictEqual(panel.state.installedVersion, 'v1.3.0');
+        panel.dispose();
+      });
+
+      test('starting a new run drops the previous binary\'s version until the new lookup lands', async () => {
+        const runner = new GgRunner();
+        const second = deferred<GgVersion | undefined>();
+        let n = 0;
+        const { panel } = makePanel(runner, async () => (n++ === 0 ? GgVersion.parse('1.2.0') : second.promise));
+        await runOnce(runner);
+        await tick();
+        assert.strictEqual(panel.state.installedVersion, 'v1.2.0');
+
+        await runOnce(runner);
+        assert.strictEqual(panel.state.installedVersion, undefined);
+        second.resolve(GgVersion.parse('1.3.0'));
+        await tick();
+        assert.strictEqual(panel.state.installedVersion, 'v1.3.0');
+        panel.dispose();
       });
     });
   });
@@ -524,10 +695,13 @@ suite('runPanel state transitions', () => {
     test('references every statically-named DOM element id the client script queries by getElementById', () => {
       const html = renderHtml(fakeWebview, fakeExtensionUri, createEmptyState());
       const clientSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'run', 'panel', 'client.ts'), 'utf8');
-      const args = [...clientSrc.matchAll(/getElementById\(([^)]+)\)/g)].map((m) => m[1].trim());
+      const args = [...clientSrc.matchAll(/(?:getElementById|byId)(?:<[^>]*>)?\(([^)]+)\)/g)].map((m) => m[1].trim());
       const staticIds = args.filter((arg) => /^'[^']+'$/.test(arg)).map((arg) => arg.slice(1, -1));
 
-      assert.ok(staticIds.length > 0, 'expected at least one statically-named getElementById call');
+      assert.ok(staticIds.length > 10, 'expected the client to query many statically-named elements');
+      for (const id of ['liveControlBar', 'biasBadge', 'biasReset', 'dropMarkBtn', 'lastMark', 'controlNote', 'legacyBanner', 'upgradeBtn', 'stopBtn']) {
+        assert.ok(staticIds.includes(id), `expected the client to use #${id}`);
+      }
       for (const id of staticIds) {
         assert.ok(html.includes(`id="${id}"`), `no element with id="${id}" found in the HTML`);
       }

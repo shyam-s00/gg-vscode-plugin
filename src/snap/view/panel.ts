@@ -1,7 +1,15 @@
 import * as vscode from 'vscode';
 
 import { getNonce, readTemplate, resolveAssetUris } from '../../webview/webviewAssets';
-import { getExtensionUri, getSnapDetailPanel, getSnapViewColumnPrefs, setSnapViewColumnPrefs } from '../snapDetailPanel';
+import { renderManualChangesSection } from '../manualChangesHtml';
+import {
+  getExtensionUri,
+  getManualChangesCollapsed,
+  getSnapDetailPanel,
+  getSnapViewColumnPrefs,
+  setManualChangesCollapsed,
+  setSnapViewColumnPrefs,
+} from '../snapDetailPanel';
 import { endpointRequestCount } from '../snapModel';
 import type { LoadedSnap, SnapEndpoint } from '../snapModel';
 
@@ -40,13 +48,17 @@ export function showSnapView(snap: LoadedSnap): void {
   const panel = getSnapDetailPanel(`Snapshot: ${tag}`);
 
   _msgListener?.dispose();
-  _msgListener = panel.webview.onDidReceiveMessage((message: { type?: string; columns?: string[] }) => {
+  _msgListener = panel.webview.onDidReceiveMessage((message: { type?: string; columns?: string[]; collapsed?: boolean }) => {
     if (message?.type === 'columnsChanged' && Array.isArray(message.columns)) {
       setSnapViewColumnPrefs(message.columns);
+    } else if (message?.type === 'manualChangesCollapsed' && typeof message.collapsed === 'boolean') {
+      setManualChangesCollapsed(message.collapsed);
     }
   });
 
-  panel.webview.html = buildSnapViewHtml(panel.webview, getExtensionUri(), snap, tag, getSnapViewColumnPrefs());
+  panel.webview.html = buildSnapViewHtml(
+    panel.webview, getExtensionUri(), snap, tag, getSnapViewColumnPrefs(), getManualChangesCollapsed(),
+  );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -123,6 +135,7 @@ export function buildSnapViewHtml(
   snap: LoadedSnap,
   tag: string,
   savedColumns?: string[],
+  manualChangesCollapsed = false,
 ): string {
   const enabledColumns = new Set(savedColumns && savedColumns.length > 0 ? savedColumns : COLUMNS.map((c) => c.id));
   const nonce = getNonce();
@@ -185,7 +198,9 @@ export function buildSnapViewHtml(
     .replace('{{EMPTY_MESSAGE}}', emptyMessage)
     .replace(/\{\{NONCE\}\}/g, nonce)
     .replace('{{EPS_JSON}}', JSON.stringify(eps))
-    .replace('{{JS_URI}}', js!.toString());
+    .replace('{{JS_URI}}', js!.toString())
+    // Last: it carries text from the snapshot (mark labels), which later replacements must never see.
+    .replace('{{MANUAL_CHANGES}}', () => renderManualChangesSection(snap.meta, manualChangesCollapsed));
 }
 
 function escHtml(s: string): string {

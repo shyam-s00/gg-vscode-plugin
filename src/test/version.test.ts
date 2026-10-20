@@ -1,6 +1,6 @@
 import * as assert from 'assert';
 
-import { GgVersion } from '../installer/version';
+import { GgVersion, isUpdateAvailable } from '../installer/version';
 
 // Real `gg --version` output (captured from release/dev builds).
 const OUTPUT_V120 = 'gg (Gopher Glide)\n  Version:    1.2.0\n  Commit:     e509936\n  Built:      2026-07-22T02:42:24Z';
@@ -89,5 +89,29 @@ suite('GgVersion.compare / isAtLeast', () => {
     assert.strictEqual(v(OUTPUT_V120).isAtLeast(min), false);
     assert.strictEqual(v(OUTPUT_V130).isAtLeast(min), true);
     assert.strictEqual(v(OUTPUT_DEV).isAtLeast(min), false);
+  });
+});
+
+suite('isUpdateAvailable', () => {
+  test('true only when latest is strictly newer', () => {
+    assert.strictEqual(isUpdateAvailable(v('1.2.0'), v('1.3.0')), true);
+    assert.strictEqual(isUpdateAvailable(v('1.2.9'), v('1.3.0')), true);
+    assert.strictEqual(isUpdateAvailable(v('1.3.0'), v('1.3.1')), true);
+    assert.strictEqual(isUpdateAvailable(v('1.9.0'), v('1.10.0')), true, 'numeric, not string, comparison');
+  });
+
+  test('equal versions are up to date, regardless of a v prefix or prerelease suffix', () => {
+    assert.strictEqual(isUpdateAvailable(v('1.3.0'), v('v1.3.0')), false);
+    assert.strictEqual(isUpdateAvailable(v('v1.3.0-dev'), v('v1.3.0')), false);
+  });
+
+  test('a local build newer than the latest release is never "updated" back', () => {
+    assert.strictEqual(isUpdateAvailable(v('1.4.0'), v('1.3.0')), false);
+    assert.strictEqual(isUpdateAvailable(v('v1.4.0-dev'), v('1.3.0')), false);
+    assert.strictEqual(isUpdateAvailable(v('2.0.0'), v('1.10.0')), false);
+  });
+
+  test('an older dev build is still outdated', () => {
+    assert.strictEqual(isUpdateAvailable(v('v1.2.9-dev'), v('v1.3.0')), true);
   });
 });

@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 
 import { getNonce, readTemplate, resolveAssetUris } from '../../webview/webviewAssets';
 import { getExtensionUri, getSnapDetailPanel, getSnapDiffColumnPrefs, setSnapDiffColumnPrefs } from '../snapDetailPanel';
+import { renderManualChangesNotice } from '../manualChangesHtml';
 import { formatEndpointId } from '../view/panel';
 import { endpointRequestCount } from '../snapModel';
 import type { LoadedSnap, SnapEndpoint, SnapFieldSchema } from '../snapModel';
@@ -287,6 +288,8 @@ export function buildSnapDiffHtml(
   const warningBanner = mismatchWarning
     ? '<div class="warning-banner">Configuration mismatch: snapshot configurations do not match and may lead to inconsistent results. Re-running the baseline with the target\'s configuration is recommended.</div>'
     : '';
+  // Marks / bias changes during either run: a text notice only (the diff is about endpoints, and there is no room for a timeline).
+  const manualChangesNotice = renderManualChangesNotice(baseline.meta, compare.meta);
 
   const columnsMenu = COLUMNS.map((c) => `<label><input type="checkbox" ${enabledColumns.has(c.id) ? 'checked' : ''} data-col="${c.id}"> ${escHtml(c.label)}</label>`).join('');
   const tableHeaderCols = COLUMNS.map((c) => `<th class="${c.id}"${enabledColumns.has(c.id) ? '' : ' style="display:none"'}>${escHtml(c.label)}</th>`).join('');
@@ -307,7 +310,7 @@ export function buildSnapDiffHtml(
   return readTemplate(extensionUri, 'snap/diff', 'view.html')
     .replace('{{CSP}}', csp)
     .replace('{{CSS_URI}}', css.toString())
-    .replace('{{WARNING_BANNER}}', warningBanner)
+    .replace('{{WARNING_BANNER}}', () => warningBanner + manualChangesNotice)
     .replace('{{B_TAG}}', escHtml(bTag))
     .replace('{{C_TAG}}', escHtml(cTag))
     .replace('{{B_START}}', escHtml(bStart))
