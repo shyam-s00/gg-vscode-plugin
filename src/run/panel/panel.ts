@@ -28,6 +28,8 @@ export interface ChartPoint {
 export interface RunMark {
   label: string;
   elapsedSec: number;
+  /** True when gg clamped a caller-supplied `elapsed_s` to `[0, now]`. */
+  clamped?: boolean;
 }
 
 /** An applied bias change. `elapsedSec` is the panel's run clock at ack arrival (bias acks carry no timestamp). */
@@ -91,7 +93,7 @@ export function createEmptyState(): RunPanelState {
 }
 
 /** Seconds on the panel's run clock (starts at the `started` event, so it ≈ gg's `elapsed_s`). */
-function runClockSec(state: RunPanelState, now: number): number {
+export function runClockSec(state: RunPanelState, now: number): number {
   return state.startedAtMs !== undefined ? Math.max(0, (now - state.startedAtMs) / 1000) : 0;
 }
 
@@ -133,7 +135,7 @@ export function applyHeartbeat(state: RunPanelState, payload: HeartbeatPayload, 
       };
     }
     case 'heartbeat': {
-      const elapsedSec = runClockSec(state, now);
+      const elapsedSec = payload.elapsed_s ?? runClockSec(state, now);
       return {
         ...state,
         currentStage: payload.stage,
@@ -169,7 +171,7 @@ export function applyHeartbeat(state: RunPanelState, payload: HeartbeatPayload, 
           controlNote: undefined,
           biasEvents: [
             ...state.biasEvents,
-            { amount: payload.bias - previous, cumulative: payload.bias, elapsedSec: runClockSec(state, now) },
+            { amount: payload.bias - previous, cumulative: payload.bias, elapsedSec: payload.elapsed_s ?? runClockSec(state, now) },
           ],
         };
       }
@@ -179,10 +181,16 @@ export function applyHeartbeat(state: RunPanelState, payload: HeartbeatPayload, 
       if (!isLive(state) || typeof payload.label !== 'string') {
         return state;
       }
+      const mark: RunMark = {
+        label: payload.label,
+        elapsedSec: payload.elapsed_s ?? runClockSec(state, now),
+        ...(payload.clamped ? { clamped: true } : {}),
+      };
+      const marks = [...state.marks, mark].sort((a, b) => a.elapsedSec - b.elapsedSec);
       return {
         ...state,
         controlNote: undefined,
-        marks: [...state.marks, { label: payload.label, elapsedSec: payload.elapsed_s ?? runClockSec(state, now) }],
+        marks,
       };
     }
     case 'finished': {
@@ -312,6 +320,8 @@ export interface RunPanelOptions {
   promptForMarkLabel?: () => Thenable<string | undefined>;
   /** Runs a VS Code command. Defaults to `vscode.commands.executeCommand`; injectable for tests. */
   runCommand?: (command: string) => Thenable<unknown>;
+  /** Clock source (`Date.now` by default); injectable for deterministic click-time tests. */
+  now?: () => number;
 }
 
 /** Largest bias step the host will relay. The UI only sends ±5/±10; this bounds a misbehaving webview. */
@@ -431,17 +441,19 @@ export class RunPanel implements vscode.Disposable, vscode.WebviewViewProvider {
     }
   }
 
-  /** Asks for a label, then drops the mark — unless the run ended while the box was open. */
+  /** Asks for a label, then drops the mark at click time — unless the run ended while the box was open. */
   private async _requestMark(): Promise<void> {
     if (!this.runner.isRunning) {
       return;
     }
+    const nowFn = this.options.now ?? Date.now;
+    const clickedAt = runClockSec(this._state, nowFn());
     const label = await (this.options.promptForMarkLabel ?? promptForMarkLabel)();
     const trimmed = label?.trim().slice(0, MAX_MARK_LABEL_LENGTH).trim();
     if (!trimmed) {
       return; // cancelled or blank
     }
-    if (this.runner.sendMark(trimmed) === undefined) {
+    if (this.runner.sendMark(trimmed, clickedAt) === undefined) {
       this._state = { ...this._state, controlNote: 'Mark not sent — the run is no longer accepting commands' };
       this._postState();
     }
@@ -497,7 +509,7 @@ export class RunPanel implements vscode.Disposable, vscode.WebviewViewProvider {
     if (payload.event === 'started') {
       this._shownForCurrentRun = false;
     }
-    this._state = applyHeartbeat(this._state, payload);
+    this._state = applyHeartbeat(this._state, payload, (this.options.now ?? Date.now)());
     this._syncBias();
     this._ensureVisible();
     this._postState();

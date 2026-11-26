@@ -3,7 +3,7 @@ import * as assert from 'assert';
 import { UpgradeAction } from '../installer/binarySource';
 import { MAX_BIAS_STEP } from '../run/panel/panel';
 import { GgRunner } from '../run/runner';
-import { ALL_CAPS, startFakeGg } from './fakeGg';
+import { ALL_CAPS, ALL_V15_CAPS, startFakeGg } from './fakeGg';
 import { createPanelWithFakeView } from './panelHarness';
 
 const nonWindows = process.platform === 'win32' ? suite.skip : suite;
@@ -200,6 +200,33 @@ nonWindows('run panel: messages from the webview', () => {
       await sendFromWebview({ command: 'requestMark' });
       assert.strictEqual(prompts, 0);
       panel.dispose();
+    });
+
+    test('captures click-time elapsed_s before awaiting the prompt (v1.5+)', async function () {
+      this.timeout(8000);
+      const runner = newRunner();
+      let clockMs = 1_000;
+      const { panel, sendFromWebview } = createPanelWithFakeView(runner, {
+        now: () => clockMs,
+        promptForMarkLabel: async () => {
+          // User takes 24 seconds to finish typing.
+          clockMs = 43_000;
+          return 'slow-typed-mark';
+        },
+      });
+      const run = startFakeGg({ capabilities: ALL_V15_CAPS }, runner);
+      try {
+        await run.waitForEvents(1);
+        // Click Drop Mark at 00:18 (19_000 - 1_000 = 18_000ms).
+        clockMs = 19_000;
+        await sendFromWebview({ command: 'requestMark' });
+        await run.waitFor(() => panel.state.marks.length === 1);
+        assert.deepStrictEqual(run.received(), ['{"id":"m_1","command":"mark","label":"slow-typed-mark","elapsed_s":18}\n']);
+        assert.deepStrictEqual(panel.state.marks, [{ label: 'slow-typed-mark', elapsedSec: 18 }]);
+      } finally {
+        run.cleanup();
+        panel.dispose();
+      }
     });
 
     test('the run ends while the prompt is open: nothing is sent and the user is told', async function () {

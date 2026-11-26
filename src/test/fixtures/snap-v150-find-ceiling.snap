@@ -1,0 +1,142 @@
+{
+  "version": 1,
+  "meta": {
+    "tag": "v150-ceiling",
+    "profile_scale": 1,
+    "start_time": "2026-11-26T16:40:47.25511-04:00",
+    "end_time": "2026-11-26T16:40:59.243382-04:00",
+    "peak_rps": 100,
+    "total_requests": 256,
+    "config_hash": "sha256:9d5bc59c63a2ef602288a76349c113d836476bc4d2a082b33740eebaeb563888",
+    "snap_settings": {
+      "sample_rate": 0.05,
+      "max_samples": 200,
+      "max_body_kb": 0
+    },
+    "final_bias": 0,
+    "marks": [
+      {
+        "label": "Autopilot: ceiling breached at 30 RPS (p99=83ms \u003e 30ms, errors=40.0% \u003e 5.0%; top failing: GET /api/items 503); backing off to 20 RPS",
+        "elapsed_s": 6.000860125,
+        "source": "autopilot"
+      },
+      {
+        "label": "Autopilot: still unhealthy at 20 RPS (p99=83ms \u003e 30ms, errors=55.0% \u003e 5.0%; top failing: GET /api/items 503); stepping down to 13 RPS",
+        "elapsed_s": 10.000330084,
+        "source": "autopilot"
+      }
+    ],
+    "autopilot": {
+      "mode": "find-ceiling",
+      "outcome": "stopped",
+      "params": {
+        "mode": "find-ceiling",
+        "max_p99_ms": 30,
+        "max_error_rate": 0.05,
+        "min_samples": 10,
+        "settle_s": 2,
+        "step_interval_s": 2,
+        "start_rps": 20,
+        "step_pct": 50,
+        "max_rps": 100,
+        "confirm_hold_s": 2,
+        "max_duration_s": 15
+      },
+      "events": [
+        {
+          "state": "stepping",
+          "hold_rps": 20,
+          "reason": "starting at 20 RPS",
+          "elapsed_s": 0
+        },
+        {
+          "state": "stepping",
+          "hold_rps": 30,
+          "reason": "healthy at 20 RPS (p99=3ms, errors=0.00%); stepping to 30",
+          "elapsed_s": 3
+        },
+        {
+          "state": "breached",
+          "hold_rps": 30,
+          "reason": "Autopilot: ceiling breached at 30 RPS (p99=83ms \u003e 30ms, errors=40.0% \u003e 5.0%; top failing: GET /api/items 503); backing off to 20 RPS",
+          "elapsed_s": 6
+        },
+        {
+          "state": "confirming",
+          "hold_rps": 20,
+          "reason": "confirming 20 RPS for 2s",
+          "elapsed_s": 6
+        },
+        {
+          "state": "confirming",
+          "hold_rps": 13,
+          "reason": "confirming 13 RPS for 2s (attempt 2)",
+          "elapsed_s": 10
+        },
+        {
+          "state": "done",
+          "hold_rps": 13,
+          "reason": "run ended",
+          "outcome": "stopped",
+          "elapsed_s": 12
+        }
+      ]
+    }
+  },
+  "endpoints": [
+    {
+      "id": "GET:http://127.0.0.1:52847/api/items",
+      "status_dist": {
+        "200": 0.65625,
+        "503": 0.34375
+      },
+      "latency": {
+        "p50": 80,
+        "p95": 81.64999999999999,
+        "p99": 82,
+        "max": 82
+      },
+      "payload_size": {
+        "avg": 11,
+        "p95": 11,
+        "max": 11
+      },
+      "error_rate": 0.34375,
+      "request_count": 128,
+      "body_samples_observed": 12,
+      "body_samples_stored": 12,
+      "schema": {
+        "sample_count": 12,
+        "fields": {
+          "ok": {
+            "type": "boolean",
+            "presence": 1,
+            "stability": "STABLE"
+          }
+        }
+      }
+    },
+    {
+      "id": "GET:http://127.0.0.1:52847/api/ping",
+      "status_dist": {
+        "200": 0.7109375,
+        "503": 0.2890625
+      },
+      "latency": {
+        "p50": 80,
+        "p95": 82,
+        "p99": 82,
+        "max": 83
+      },
+      "payload_size": {
+        "avg": 11,
+        "p95": 11,
+        "max": 11
+      },
+      "error_rate": 0.2890625,
+      "request_count": 128,
+      "body_samples_observed": 0,
+      "body_samples_stored": 0
+    }
+  ]
+}

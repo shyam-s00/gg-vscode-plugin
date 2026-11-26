@@ -27,9 +27,46 @@ export type { StopPhase } from './stopLadder';
  * (`target_rps: 0`, `stage: 0`, ...). Consumers must only read metrics from
  * `heartbeat` (and final totals from `stopped`/`finished`).
  */
+export interface HeartbeatAutopilotInfo {
+  mode: string;
+  state: string;
+}
+
+export interface HeartbeatWindowHealth {
+  seconds: number;
+  p99_ms: number;
+  error_rate: number;
+  samples: number;
+  capped?: boolean;
+}
+
+export interface HeartbeatErrorCodeCount {
+  code: number;
+  n: number;
+}
+
+export interface HeartbeatErrorEndpointCount {
+  endpoint: string;
+  n: number;
+  code?: number;
+  kind: string;
+}
+
+export interface HeartbeatErrorMix {
+  window_s: number;
+  sampled: number;
+  transport: number;
+  http_4xx: number;
+  http_5xx: number;
+  extract: number;
+  top_codes?: HeartbeatErrorCodeCount[];
+  capped: boolean;
+  top_endpoints?: HeartbeatErrorEndpointCount[];
+}
+
 export interface HeartbeatPayload {
   time: string;
-  event: 'started' | 'heartbeat' | 'finished' | 'interrupted' | 'snap' | 'error' | 'ack' | 'mark' | 'stopped';
+  event: 'started' | 'heartbeat' | 'finished' | 'interrupted' | 'snap' | 'error' | 'ack' | 'mark' | 'stopped' | 'autopilot';
   stage?: number;
   total_stages?: number;
   stages?: HeartbeatStageInfo[];
@@ -62,17 +99,42 @@ export interface HeartbeatPayload {
   command?: string;
   /** `mark` only. */
   label?: string;
-  /** `mark` only: seconds since run start on gg's clock. (`ack` carries no timestamp.) */
+  /** Seconds since run start on gg's clock (on `mark`, `heartbeat`, and `ack`; note: `autopilot` events use autopilot-relative `elapsed_s`). */
   elapsed_s?: number;
-  /** `error` only, and only for command errors: `parse_error` | `unknown_command` | `invalid_argument` (may grow). Fatal errors have none. */
+  /** `error` only (command errors) or `autopilot` events: e.g. `parse_error` | `unknown_command` | `invalid_argument` | `autopilot_active`. Fatal errors have none. */
   reason?: string;
+
+  // ── Live Control Protocol (gg v1.5+) ──────────────────────────────────────
+  /** `mark` only: true when gg clamped a caller-supplied `elapsed_s` to `[0, now]`. */
+  clamped?: boolean;
+  /** Event origin (`"user"` | `"agent"` | `"autopilot"`). */
+  source?: string;
+  /** Active rate hold in RPS (`heartbeat`, hold `ack`, and `autopilot` events while held). */
+  hold_rps?: number;
+  /** `heartbeat` only: active autopilot summary. */
+  autopilot?: HeartbeatAutopilotInfo;
+  /** `autopilot` / `ack` / `stopped` / `finished` events: autopilot mode (`"slo-guard"` | `"find-ceiling"`). */
+  mode?: string;
+  /** `autopilot` / `ack` events: autopilot state (`"watching"` | `"holding"` | `"ramping"` | ...). */
+  state?: string;
+  /** `autopilot` / `stopped` / `finished` events: final autopilot outcome. */
+  outcome?: string;
+  /** `autopilot` / `stopped` / `finished` events: discovered ceiling RPS (`find-ceiling`). */
+  ceiling_rps?: number;
+  /** `heartbeat` only: rolling health window. */
+  window?: HeartbeatWindowHealth;
+  /** `heartbeat` only: rolling error breakdown (absent while nothing fails). */
+  error_mix?: HeartbeatErrorMix;
 }
 
 /** Capability strings advertised in `started.capabilities`. */
 export const CONTROL_CAPABILITY = {
   bias: 'control.bias',
   mark: 'control.mark',
+  markElapsed: 'control.mark.elapsed',
   stop: 'control.stop',
+  hold: 'control.hold',
+  autopilot: 'control.autopilot',
 } as const;
 
 /** True for an LCP command error (`error` with a `reason`) — the run keeps going. */
@@ -482,12 +544,18 @@ export class GgRunner {
     return this.sendBias(-displayed);
   }
 
-  /** Drops a labeled marker into the run. Returns the command id, or `undefined` if nothing was sent (see {@link sendBias}; also blank or oversized labels). */
-  sendMark(label: string): string | undefined {
+  /**
+   * Drops a labeled marker into the run. When `elapsedS` is provided and gg
+   * advertised `control.mark.elapsed`, it is included on the wire so the mark
+   * lands at click time rather than submit time (omitted cleanly on v1.3.0).
+   * Returns the command id, or `undefined` if nothing was sent (see {@link sendBias}; also blank or oversized labels).
+   */
+  sendMark(label: string, elapsedS?: number): string | undefined {
     if (!isValidMarkLabel(label)) {
       return undefined;
     }
-    return this._send('mark', CONTROL_CAPABILITY.mark, (id) => encodeMark(id, label));
+    const wireElapsed = this._session?.capabilities?.includes(CONTROL_CAPABILITY.markElapsed) ? elapsedS : undefined;
+    return this._send('mark', CONTROL_CAPABILITY.mark, (id) => encodeMark(id, label, wireElapsed));
   }
 
   /**

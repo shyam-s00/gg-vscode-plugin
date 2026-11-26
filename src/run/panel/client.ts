@@ -249,6 +249,7 @@ function paintControls(): void {
   lastMark.textContent = bar.lastMarkText;
   lastMark.title = bar.lastMarkTitle;
   byId('controlNote').textContent = bar.noteText;
+  byId('v15Hint').textContent = bar.v15HintText;
 
   byId('legacyBanner').hidden = !bar.showLegacyBanner;
   byId('legacyVersionText').textContent = bar.legacyVersionText;

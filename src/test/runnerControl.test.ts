@@ -1,7 +1,7 @@
 import * as assert from 'assert';
 
 import { GgRunner } from '../run/runner';
-import { ALL_CAPS, startFakeGg } from './fakeGg';
+import { ALL_CAPS, ALL_V15_CAPS, startFakeGg } from './fakeGg';
 
 const nonWindows = process.platform === 'win32' ? suite.skip : suite;
 
@@ -144,6 +144,30 @@ nonWindows('GgRunner stdin control', () => {
         assert.strictEqual(run.received().length, 1);
       } finally {
         run.cleanup();
+      }
+    });
+
+    test('sendMark includes elapsed_s only when control.mark.elapsed is advertised', async function () {
+      this.timeout(8000);
+      const v13 = startFakeGg({ capabilities: ALL_CAPS });
+      try {
+        await v13.waitForEvents(1);
+        assert.strictEqual(v13.runner.sendMark('v13-mark', 18.5), 'm_1');
+        await v13.waitFor(() => v13.events.some((e) => e.event === 'mark'));
+        assert.deepStrictEqual(v13.received(), ['{"id":"m_1","command":"mark","label":"v13-mark"}\n']);
+      } finally {
+        v13.cleanup();
+      }
+
+      const v15 = startFakeGg({ capabilities: ALL_V15_CAPS });
+      try {
+        await v15.waitForEvents(1);
+        assert.strictEqual(v15.runner.sendMark('v15-mark', 18.5), 'm_1');
+        await v15.waitFor(() => v15.events.some((e) => e.event === 'mark'));
+        assert.deepStrictEqual(v15.received(), ['{"id":"m_1","command":"mark","label":"v15-mark","elapsed_s":18.5}\n']);
+        assert.strictEqual(v15.events.find((e) => e.event === 'mark')?.elapsed_s, 18.5);
+      } finally {
+        v15.cleanup();
       }
     });
 

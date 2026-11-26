@@ -5,12 +5,15 @@
 // unit-testable without a webview. No DOM, no vscode, no node APIs.
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { GgVersion, supportsV15 } from '../../installer/version';
 import { DEFAULT_STOP_LADDER_CONFIG } from '../stopLadder';
 import type { ChartPoint, RunPanelState } from './panel';
 
 const CAP_BIAS = 'control.bias';
 const CAP_MARK = 'control.mark';
 const CAP_STOP = 'control.stop';
+
+const V15_UPGRADE_HINT = 'v1.5.0 adds Autopilot, Rate Hold & click-time marks';
 
 /** mm:ss, e.g. 18.4 -> "00:18". */
 export function formatClock(totalSec: number): string {
@@ -92,6 +95,8 @@ export interface ControlBarModel {
   lastMarkTitle: string;
   /** Transient note about a rejected/undelivered command. */
   noteText: string;
+  /** Quiet upgrade hint on v1.3.x–v1.4.x binaries (`""` on v1.5+, pre-1.3, or unknown). */
+  v15HintText: string;
 }
 
 function formatBias(bias: number): string {
@@ -118,6 +123,15 @@ export function buildControlBar(s: RunPanelState): ControlBarModel {
     };
   }
 
+  const parsedVersion = GgVersion.parse(s.installedVersion);
+  const v15HintText = showBar
+    && s.legacyMode !== true
+    && parsedVersion !== undefined
+    && parsedVersion.isAtLeast(GgVersion.MIN_CONTROL_VERSION)
+    && !supportsV15(parsedVersion)
+    ? V15_UPGRADE_HINT
+    : '';
+
   return {
     showBar,
     showLegacyBanner: s.legacyMode === true,
@@ -131,6 +145,7 @@ export function buildControlBar(s: RunPanelState): ControlBarModel {
     lastMarkText: lastMark ? `Last mark: “${lastMark.label}” at ${formatClock(lastMark.elapsedSec)}` : '',
     lastMarkTitle: s.marks.map((m) => `${formatClock(m.elapsedSec)}  ${m.label}`).join('\n'),
     noteText: s.controlNote ?? '',
+    v15HintText,
   };
 }
 

@@ -137,6 +137,23 @@ suite('control bar', () => {
     assert.strictEqual(buildControlBar(st({ status: 'running', capabilities: ALL, controlNote: 'nope' })).noteText, 'nope');
   });
 
+  suite('v1.5 quiet upgrade hint', () => {
+    test('shown on v1.3.x–v1.4.x runs with live control', () => {
+      for (const installedVersion of ['v1.3.0', 'v1.3.2', 'v1.4.0', 'v1.4.9']) {
+        const m = buildControlBar(st({ status: 'running', capabilities: ALL, legacyMode: false, installedVersion }));
+        assert.strictEqual(m.v15HintText, 'v1.5.0 adds Autopilot, Rate Hold & click-time marks', installedVersion);
+      }
+    });
+
+    test('hidden on v1.5.0+, pre-1.3 legacy, --control none, and unknown version', () => {
+      assert.strictEqual(buildControlBar(st({ status: 'running', capabilities: ALL, legacyMode: false, installedVersion: 'v1.5.0' })).v15HintText, '');
+      assert.strictEqual(buildControlBar(st({ status: 'running', capabilities: ALL, legacyMode: false, installedVersion: 'v1.5.0-dev' })).v15HintText, '');
+      assert.strictEqual(buildControlBar(st({ status: 'running', legacyMode: true, installedVersion: 'v1.2.0' })).v15HintText, '');
+      assert.strictEqual(buildControlBar(st({ status: 'running', capabilities: [], legacyMode: false, installedVersion: 'v1.3.0' })).v15HintText, '');
+      assert.strictEqual(buildControlBar(st({ status: 'running', capabilities: ALL, legacyMode: false })).v15HintText, '');
+    });
+  });
+
   suite('legacy banner', () => {
     const action = (over: Partial<UpgradeAction> = {}): UpgradeAction => ({
       kind: 'update', source: 'managed', label: 'Update gg', command: 'gg.checkForUpdates',

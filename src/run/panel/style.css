@@ -59,6 +59,8 @@ body {
 .last-mark { color: var(--vscode-descriptionForeground); font-size: 12px; }
 .control-note { flex-basis: 100%; font-size: 12px; color: var(--vscode-editorWarning-foreground, #d29922); }
 .control-note:empty { display: none; }
+.v15-hint { flex-basis: 100%; font-size: 11px; color: var(--vscode-descriptionForeground); }
+.v15-hint:empty { display: none; }
 .legacy-banner {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
   background: var(--vscode-inputValidation-infoBackground, rgba(88, 166, 255, 0.1));

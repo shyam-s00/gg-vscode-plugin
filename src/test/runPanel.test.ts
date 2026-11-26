@@ -322,14 +322,27 @@ suite('runPanel state transitions', () => {
     });
 
     suite('marks', () => {
-      test('mark is recorded with gg\'s elapsed_s, in arrival order', () => {
+      test('mark is recorded with gg\'s elapsed_s, sorted chronologically', () => {
         let s = live();
-        s = applyHeartbeat(s, at('mark', { id: 'm_1', label: 'cache-warm', elapsed_s: 6.01 }), 9_000);
-        s = applyHeartbeat(s, at('mark', { id: 'm_2', label: 'deploy', elapsed_s: 11.03 }), 12_000);
+        s = applyHeartbeat(s, at('mark', { id: 'm_1', label: 'later-mark', elapsed_s: 11.03 }), 12_000);
+        s = applyHeartbeat(s, at('mark', { id: 'm_2', label: 'earlier-click-mark', elapsed_s: 6.01 }), 13_000);
         assert.deepStrictEqual(s.marks, [
-          { label: 'cache-warm', elapsedSec: 6.01 },
-          { label: 'deploy', elapsedSec: 11.03 },
+          { label: 'earlier-click-mark', elapsedSec: 6.01 },
+          { label: 'later-mark', elapsedSec: 11.03 },
         ]);
+      });
+
+      test('clamped mark records clamped: true', () => {
+        const s = applyHeartbeat(live(), at('mark', { id: 'm_1', label: 'clamped', elapsed_s: 5.5, clamped: true }), 6_000);
+        assert.deepStrictEqual(s.marks, [{ label: 'clamped', elapsedSec: 5.5, clamped: true }]);
+      });
+
+      test('heartbeat and bias ack prefer payload.elapsed_s over wall clock when present', () => {
+        let s = live();
+        s = applyHeartbeat(s, at('heartbeat', { actual_rps: 20, target_rps: 20, elapsed_s: 2.5 }), 9_000);
+        s = applyHeartbeat(s, at('ack', { command: 'bias', bias: 5, elapsed_s: 3.25 }), 10_000);
+        assert.strictEqual(s.points[0].elapsedSec, 2.5);
+        assert.strictEqual(s.biasEvents[0].elapsedSec, 3.25);
       });
 
       test('mark without elapsed_s falls back to the run clock; without a label it is ignored', () => {
@@ -485,6 +498,26 @@ suite('runPanel state transitions', () => {
         assert.strictEqual(s.bias, undefined);
         assert.strictEqual(s.status, 'finished');
         assert.deepStrictEqual(s.marks, []);
+      });
+
+      test('v1.5.0 streams: parse cleanly, keep marks sorted chronologically, honor clamped', () => {
+        const auto = replay('stream-v150-autopilot');
+        assert.strictEqual(auto.legacyMode, false);
+        assert.ok(auto.capabilities?.includes('control.mark.elapsed'));
+        assert.ok(auto.capabilities?.includes('control.autopilot'));
+        assert.ok(auto.points.length > 0);
+        for (let i = 1; i < auto.marks.length; i++) {
+          assert.ok(auto.marks[i].elapsedSec >= auto.marks[i - 1].elapsedSec, 'marks sorted');
+        }
+
+        const ceil = replay('stream-v150-find-ceiling');
+        assert.strictEqual(ceil.legacyMode, false);
+        assert.ok(ceil.points.length > 0);
+
+        const errs = replay('stream-v150-errors');
+        assert.strictEqual(errs.status, 'stopped');
+        assert.strictEqual(errs.marks.find((m) => m.label === 'clicked-early')?.elapsedSec, 1.25);
+        assert.strictEqual(errs.marks.find((m) => m.label === 'future-clamped')?.clamped, true);
       });
     });
   });

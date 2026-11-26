@@ -14,6 +14,8 @@ const ANY_SEMVER = /(?<![\d.])v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/;
 export class GgVersion {
   /** First version of gg that speaks the Live Control Protocol. */
   static readonly MIN_CONTROL_VERSION = new GgVersion(1, 3, 0, undefined, 'v1.3.0');
+  /** First version of gg with built-in Autopilot, Rate Hold, click-time marks, and MCP daemon. */
+  static readonly MIN_V15_VERSION = new GgVersion(1, 5, 0, undefined, 'v1.5.0');
 
   constructor(
     public readonly major: number,
@@ -81,4 +83,9 @@ export class GgVersion {
  */
 export function isUpdateAvailable(installed: GgVersion, latest: GgVersion): boolean {
   return installed.compare(latest) < 0;
+}
+
+/** True when `version` is `v1.5.0` or newer (display/UI gating only; live controls still gate on `started.capabilities`). */
+export function supportsV15(version: GgVersion | undefined): boolean {
+  return version?.isAtLeast(GgVersion.MIN_V15_VERSION) ?? false;
 }

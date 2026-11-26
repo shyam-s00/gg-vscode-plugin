@@ -24,6 +24,7 @@ import { createPanelWithFakeView } from './panelHarness';
 // ─────────────────────────────────────────────────────────────────────────────
 
 const GG_V13 = process.env['GG_V13'];
+const GG_V15 = process.env['GG_V15'];
 const GG_V12 = process.env['GG_V12'];
 const live = (bin: string | undefined) => (bin && process.platform !== 'win32' ? suite : suite.skip);
 
@@ -201,6 +202,41 @@ live(GG_V13)('live gg v1.3+ (GG_V13)', () => {
       assert.strictEqual(info.code, 0, 'gg finalizes on SIGINT');
       assert.deepStrictEqual(run.phases, ['signalled']);
       assert.ok(run.events.some((e) => e.event === 'interrupted'));
+    } finally {
+      await run.cleanup();
+    }
+  });
+});
+
+live(GG_V15)('live gg v1.5+ (GG_V15)', () => {
+  test('advertises v1.5 capabilities, honors click-time elapsed_s, and clamps future timestamps', async function () {
+    this.timeout(60_000);
+    const run = await startLive(GG_V15!);
+    try {
+      await waitFor(() => run.events.some((e) => e.event === 'started'), 'started');
+      const started = run.events.find((e) => e.event === 'started')!;
+      for (const cap of ['control.bias', 'control.mark', 'control.mark.elapsed', 'control.stop', 'control.hold', 'control.autopilot']) {
+        assert.ok(started.capabilities?.includes(cap), `expected ${cap} in ${JSON.stringify(started.capabilities)}`);
+      }
+      await waitFor(() => heartbeats(run.events).length >= 2, 'two heartbeats');
+
+      // Click-time mark in the past (0.5s) is recorded at 0.5s, not clamped
+      assert.ok(run.runner.sendMark('clicked-early', 0.5));
+      await waitFor(() => run.events.some((e) => e.event === 'mark' && e.label === 'clicked-early'), 'early mark');
+      const early = run.events.find((e) => e.event === 'mark' && e.label === 'clicked-early')!;
+      assert.strictEqual(early.elapsed_s, 0.5);
+      assert.ok(!early.clamped);
+
+      // Future timestamp is clamped by gg to current run clock
+      assert.ok(run.runner.sendMark('future-clamped', 9999));
+      await waitFor(() => run.events.some((e) => e.event === 'mark' && e.label === 'future-clamped'), 'clamped mark');
+      const clamped = run.events.find((e) => e.event === 'mark' && e.label === 'future-clamped')!;
+      assert.strictEqual(clamped.clamped, true);
+      assert.ok((clamped.elapsed_s ?? 9999) < 60, `expected clamped elapsed_s, got ${clamped.elapsed_s}`);
+
+      await run.send({ command: 'stop' });
+      const info = await run.exited;
+      assert.strictEqual(info.code, 0);
     } finally {
       await run.cleanup();
     }
