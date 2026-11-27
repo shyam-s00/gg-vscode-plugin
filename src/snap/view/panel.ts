@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 
 import { getNonce, readTemplate, resolveAssetUris } from '../../webview/webviewAssets';
-import { renderManualChangesSection } from '../manualChangesHtml';
+import { renderAutopilotBanner, renderManualChangesSection, renderOriginBadge } from '../manualChangesHtml';
 import {
   getExtensionUri,
   getManualChangesCollapsed,
@@ -53,6 +53,10 @@ export function showSnapView(snap: LoadedSnap): void {
       setSnapViewColumnPrefs(message.columns);
     } else if (message?.type === 'manualChangesCollapsed' && typeof message.collapsed === 'boolean') {
       setManualChangesCollapsed(message.collapsed);
+    } else if (message?.type === 'exportReport') {
+      void vscode.commands.executeCommand('gg.exportSnapReport', snap);
+    } else if (message?.type === 'copyReportMarkdown') {
+      void vscode.commands.executeCommand('gg.copySnapReportMarkdown', snap);
     }
   });
 
@@ -199,7 +203,9 @@ export function buildSnapViewHtml(
     .replace(/\{\{NONCE\}\}/g, nonce)
     .replace('{{EPS_JSON}}', JSON.stringify(eps))
     .replace('{{JS_URI}}', js!.toString())
-    // Last: it carries text from the snapshot (mark labels), which later replacements must never see.
+    // Last: these carry text from the snapshot (mark labels, autopilot strings), which later replacements must never see.
+    .replace('{{ORIGIN_BADGE}}', () => renderOriginBadge(snap.meta))
+    .replace('{{AUTOPILOT_BANNER}}', () => renderAutopilotBanner(snap.meta))
     .replace('{{MANUAL_CHANGES}}', () => renderManualChangesSection(snap.meta, manualChangesCollapsed));
 }
 

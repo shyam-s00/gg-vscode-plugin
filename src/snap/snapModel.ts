@@ -56,6 +56,8 @@ export interface SnapSettings {
 export interface SnapMark {
   label: string;
   elapsed_s: number;
+  /** Event origin (`"user"` | `"agent"` | `"autopilot"`), gg v1.5+. */
+  source?: string;
 }
 
 /** A `bias` command recorded during the run (gg v1.3+). */
@@ -65,6 +67,35 @@ export interface SnapBiasEvent {
   /** The cumulative bias after it. */
   cumulative: number;
   elapsed_s: number;
+  /** Event origin (`"user"` | `"agent"` | `"autopilot"`), gg v1.5+. */
+  source?: string;
+}
+
+/** A `hold` or `release` command recorded during the run (gg v1.5+). */
+export interface SnapHoldEvent {
+  /** Held RPS; omitted when `released` is true. */
+  rps?: number;
+  released?: boolean;
+  elapsed_s: number;
+  source?: string;
+}
+
+/** One state transition recorded inside `meta.autopilot.events` (gg v1.5+). */
+export interface SnapAutopilotEvent {
+  state: string;
+  hold_rps?: number;
+  reason?: string;
+  outcome?: string;
+  elapsed_s: number;
+}
+
+/** Autopilot summary recorded in `meta.autopilot` (gg v1.5+). */
+export interface SnapAutopilot {
+  mode: string;
+  outcome: string;
+  ceiling_rps?: number;
+  params?: Record<string, unknown>;
+  events?: SnapAutopilotEvent[];
 }
 
 export interface SnapMeta {
@@ -88,6 +119,12 @@ export interface SnapMeta {
   marks?: SnapMark[] | null;
   /** Omitted when bias was never touched; treat `null`/`[]` as absent. */
   bias_events?: SnapBiasEvent[] | null;
+  /** Rate hold / release events recorded during the run (gg v1.5+). */
+  hold_events?: SnapHoldEvent[] | null;
+  /** Built-in autopilot run summary (gg v1.5+). */
+  autopilot?: SnapAutopilot | null;
+  /** Run initiator (`"user"` | `"agent"`), gg v1.5+. */
+  origin?: string;
 }
 
 export interface SnapModel {

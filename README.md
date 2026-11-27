@@ -12,8 +12,8 @@ This extension brings `gg`'s traffic-simulation workflow directly into VS Code:
 
 - **One-click runs** — execute a traffic simulation, or scaffold a new run config, straight from any `.http` file or `.gg.yaml` config via CodeLens, the editor title bar, or the right-click menu, with a built-in profile picker (smoke, load, stress, soak, spike, and 16 more) for zero-config runs.
 - **Native run dashboard** — a dedicated Gopher Glide panel shows a live stage timeline, RPS chart, error rate, and latency percentiles while a simulation runs — no terminal TUI involved.
-- **Live control** — steer a run while it is going: nudge the target rate up or down with bias steppers, drop labeled marks at moments that matter (a deploy, a cache flush), and stop cleanly so the snapshot is saved. Needs `gg` v1.3.0 or newer — see [Live control](#live-control).
-- **Native snapshot workflow** — browse, view, and diff `gg`'s semantic JSON snapshots in an interactive split-pane panel (sortable/searchable endpoint table, expandable inferred-schema tree, status-code distribution charts, and the marks and bias changes made during the run), run `gg snap assert` to gate regressions, and prune old snapshots by ID, tag, or age — entirely inside the panel, no terminal involved.
+- **Live control & built-in Autopilot** — steer a run while it is going: nudge the target rate with bias steppers, pin or release a fixed rate hold (`Hold RPS` / `Release Hold`), drop click-time labeled marks, launch built-in **Autopilot** (**Find Ceiling** & **SLO Guard**), watch live rolling error-mix breakdowns, and stop cleanly so the snapshot is saved. Live control needs `gg` v1.3.0+ and Autopilot / Hold / click-time marks need `gg` v1.5.0+ — see [Live control](#live-control).
+- **Native snapshot workflow** — browse, view, and diff `gg`'s semantic JSON snapshots in an interactive split-pane panel (sortable/searchable endpoint table, expandable inferred-schema tree, status-code distribution charts, Autopilot outcome banners, and marks/bias/hold timelines with source attribution), export Markdown/HTML reports or copy PR-ready Markdown (`gg snap report`), run `gg snap assert` to gate regressions, and prune old snapshots by ID, tag, or age — entirely inside the panel, no terminal involved.
 - **Schema-validated config** — JSON Schema completion and validation for `.gg.yaml` files, covering stages, snapshot tuning, and built-in profiles.
 - **Zero manual setup** — the extension downloads and manages the `gg` binary for you, with update checks and diagnostics built into Settings → Gopher Glide.
 
@@ -43,7 +43,8 @@ This extension drives the [`gg` CLI](https://github.com/shyam-s00/gopher-glide).
 Once a run starts, the dashboard shows a **Director Bias** bar and a **Drop Mark** button above the chart:
 
 - **Bias steppers** (`-10`, `-5`, `+5`, `+10`) raise or lower the target request rate on top of whatever the profile is doing; the badge shows the total bias in effect and `Reset` returns it to 0. gg applies a change within about a second; the chart and target-RPS card follow at the next heartbeat (every 5 s by default — lower `gg.heartbeatIntervalSeconds` for snappier feedback).
-- **Drop Mark** asks for a label (for example `cache-cleared`) and annotates the run. Marks show as labeled lines on the chart. A mark is stamped at the moment `gg` receives it, which is when you confirm the label.
+- **Drop Mark** asks for a label (for example `cache-cleared`) and annotates the run. Marks show as labeled lines on the chart (prefixed with `⚡` for Autopilot marks and `🤖` for AI agent marks). On `gg` v1.5.0+, the timestamp is captured when you click **Drop Mark** rather than when you finish typing the label.
+- **Rate Hold & Built-in Autopilot (`gg` v1.5.0+)** — pin the target rate with **Hold RPS** / **Release Hold** (drawn as `📌` ticks on the chart), start **Guard SLO…** mid-run or from the run picker, or launch **Autopilot: Find Ceiling…** from the profile picker or `gg.runFindCeiling`. Stopping Autopilot preserves the active rate hold until you release it. A live 1-line error-mix strip below the metric cards shows rolling 4xx/5xx/transport/extract counts and top failing endpoints.
 - **Stop** asks `gg` to finish the run itself, so a snapshot started with `--snap` is saved with all your bias changes and marks — on every platform, including Windows. While `gg` wraps up, the button reads *Stopping…* and then becomes **Force Stop**, which kills `gg` immediately (a snapshot being written is lost).
 - Bias changes and marks are stored in the snapshot. **View Snapshot** lists them under *Manual changes*, and **Diff Snapshots** warns when either run had any, because manual bias changes the load and can make peak RPS and latency not like for like.
 
@@ -75,12 +76,15 @@ The run itself is unaffected: it runs, charts and saves snapshots as before, and
 | Command | Title |
 |---|---|
 | `gg.run` | Run |
+| `gg.runFindCeiling` | Autopilot: Find Ceiling… |
 | `gg.runConfig` | Run (Config) |
 | `gg.copyCommand` | Copy Command |
 | `gg.generateConfig` | Generate Config |
 | `gg.newHttpTest` | New HTTP Test File |
 | `gg.refreshSnaps` | Refresh Snapshots |
 | `gg.viewSnap` | View Snapshot |
+| `gg.exportSnapReport` | Export Report (MD / HTML)… |
+| `gg.copySnapReportMarkdown` | Copy PR Markdown |
 | `gg.diffSnaps` | Diff Snapshots |
 | `gg.assertSnaps` | Assert Snapshots |
 | `gg.pruneSnaps` | Prune Snapshots |
@@ -92,7 +96,7 @@ All commands are grouped under the `gg` category in the Command Palette.
 
 ## Known Issues
 
-- A mark is timed when `gg` receives it, so the time you spend typing its label is included.
+- On `gg` v1.3.x–v1.4.x, a mark is timed when `gg` receives it, so typing time is included (fixed on `gg` v1.5.0+ with click-time marks).
 - On Windows, only a `gg` v1.3.0+ run can be stopped without losing its snapshot; older versions are killed outright by Stop.
 
 Please [open an issue](https://github.com/shyam-s00/gg-vscode-plugin/issues) if you run into another.

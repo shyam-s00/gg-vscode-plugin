@@ -67,6 +67,12 @@
         "icon": "$(play)"
       },
       {
+        "command": "gg.runFindCeiling",
+        "category": "gg",
+        "title": "Autopilot: Find Ceiling…",
+        "icon": "$(sparkle)"
+      },
+      {
         "command": "gg.runConfig",
         "category": "gg",
         "title": "Run (Config)"
@@ -99,6 +105,18 @@
         "category": "gg",
         "title": "View Snapshot",
         "icon": "$(eye)"
+      },
+      {
+        "command": "gg.exportSnapReport",
+        "category": "gg",
+        "title": "Export Report (MD / HTML)…",
+        "icon": "$(export)"
+      },
+      {
+        "command": "gg.copySnapReportMarkdown",
+        "category": "gg",
+        "title": "Copy PR Markdown",
+        "icon": "$(clippy)"
       },
       {
         "command": "gg.diffSnaps",
@@ -160,6 +178,16 @@
           "group": "navigation@2"
         },
         {
+          "command": "gg.exportSnapReport",
+          "when": "view == gg.snapView && gg.snapSelectionCount == 1",
+          "group": "navigation@2_1"
+        },
+        {
+          "command": "gg.copySnapReportMarkdown",
+          "when": "view == gg.snapView && gg.snapSelectionCount == 1",
+          "group": "navigation@2_2"
+        },
+        {
           "command": "gg.diffSnaps",
           "when": "view == gg.snapView && gg.snapSelectionCount == 2",
           "group": "navigation@3"
@@ -180,6 +208,16 @@
           "command": "gg.viewSnap",
           "when": "view == gg.snapView && viewItem == snapItem",
           "group": "inline@1"
+        },
+        {
+          "command": "gg.exportSnapReport",
+          "when": "view == gg.snapView && viewItem == snapItem",
+          "group": "gg@1"
+        },
+        {
+          "command": "gg.copySnapReportMarkdown",
+          "when": "view == gg.snapView && viewItem == snapItem",
+          "group": "gg@2"
         }
       ],
       "gg.contextMenu": [
@@ -187,6 +225,11 @@
           "command": "gg.run",
           "when": "resourceExtname == .http || resourceExtname == .rest",
           "group": "gg@1"
+        },
+        {
+          "command": "gg.runFindCeiling",
+          "when": "resourceExtname == .http || resourceExtname == .rest",
+          "group": "gg@1_1"
         },
         {
           "command": "gg.runConfig",

@@ -2,8 +2,10 @@ import type { RunPanelState } from './panel';
 import {
   annotationAt,
   buildControlBar,
+  buildErrorMixStrip,
   buildStatusText,
   buildStopButton,
+  buildWindowTooltips,
   chartPeak,
   computeAxis,
   formatClock,
@@ -37,6 +39,18 @@ byId('biasReset').addEventListener('click', () => {
 });
 byId('dropMarkBtn').addEventListener('click', () => {
   vscodeApi.postMessage({ command: 'requestMark' });
+});
+byId('holdBtn').addEventListener('click', () => {
+  vscodeApi.postMessage({ command: 'requestHold' });
+});
+byId('releaseHoldBtn').addEventListener('click', () => {
+  vscodeApi.postMessage({ command: 'releaseHold' });
+});
+byId('guardSloBtn').addEventListener('click', () => {
+  vscodeApi.postMessage({ command: 'requestGuardSlo' });
+});
+byId('stopAutopilotBtn').addEventListener('click', () => {
+  vscodeApi.postMessage({ command: 'stopAutopilot' });
 });
 byId('upgradeBtn').addEventListener('click', () => {
   vscodeApi.postMessage({ command: 'upgrade' });
@@ -116,7 +130,7 @@ function cssVar(name: string, fallback: string): string {
 }
 
 /** Last drawn annotation positions, for the hover tooltip. */
-let placedAnnotations: ReturnType<typeof layoutAnnotations> = { marks: [], ticks: [] };
+let placedAnnotations: ReturnType<typeof layoutAnnotations> = { marks: [], ticks: [], holds: [] };
 
 function drawChart(canvas: HTMLCanvasElement, s: RunPanelState): void {
   const ctx = canvas.getContext('2d')!;
@@ -128,13 +142,14 @@ function drawChart(canvas: HTMLCanvasElement, s: RunPanelState): void {
   canvas.height = Math.round(h * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
-  placedAnnotations = { marks: [], ticks: [] };
+  placedAnnotations = { marks: [], ticks: [], holds: [] };
 
   const axis = computeAxis(s);
   if (!axis) { return; }
 
   const axisColor = cssVar('--vscode-descriptionForeground', '#888');
   const markColor = cssVar('--vscode-charts-yellow', '#d29922');
+  const holdColor = cssVar('--vscode-charts-blue', '#58a6ff');
   const upColor = cssVar('--vscode-charts-green', '#3fb950');
   const downColor = cssVar('--vscode-charts-red', '#f85149');
 
@@ -145,6 +160,7 @@ function drawChart(canvas: HTMLCanvasElement, s: RunPanelState): void {
   placedAnnotations = layoutAnnotations({
     marks: s.marks,
     biasEvents: s.biasEvents,
+    holdEvents: s.holdEvents,
     axis,
     plotLeft: padding.left,
     plotWidth: plotW,
@@ -221,6 +237,19 @@ function drawChart(canvas: HTMLCanvasElement, s: RunPanelState): void {
     ctx.lineTo(t.x, y + 6);
     ctx.stroke();
   });
+
+  // Hold / release ticks: short pin bar with `📌 N` near the bottom of the plot.
+  ctx.setLineDash([]);
+  ctx.lineWidth = 1.5;
+  placedAnnotations.holds.forEach((hd) => {
+    ctx.strokeStyle = holdColor;
+    ctx.fillStyle = holdColor;
+    ctx.beginPath();
+    ctx.moveTo(hd.x, padding.top + plotH - 12);
+    ctx.lineTo(hd.x, padding.top + plotH);
+    ctx.stroke();
+    ctx.fillText(hd.text, hd.x + 3, padding.top + plotH - 3);
+  });
 }
 
 function paintDynamic(): void {
@@ -242,8 +271,39 @@ function paintControls(): void {
   badge.className = 'bias-badge ' + bar.biasClass;
   document.querySelectorAll<HTMLButtonElement>('.btn-stepper[data-delta]').forEach((btn) => {
     btn.disabled = !bar.steppersEnabled;
+    if (bar.lockTitle) {
+      btn.title = bar.lockTitle;
+    }
   });
-  byId<HTMLButtonElement>('biasReset').disabled = !bar.resetEnabled;
+  const resetBtn = byId<HTMLButtonElement>('biasReset');
+  resetBtn.disabled = !bar.resetEnabled;
+  if (bar.lockTitle) {
+    resetBtn.title = bar.lockTitle;
+  }
+
+  byId('holdGroup').hidden = !bar.showHold;
+  const holdBadge = byId('holdBadge');
+  holdBadge.hidden = !bar.holdBadgeText;
+  holdBadge.textContent = bar.holdBadgeText;
+  const holdBtn = byId<HTMLButtonElement>('holdBtn');
+  holdBtn.disabled = !bar.holdEnabled;
+  holdBtn.title = bar.lockTitle || 'Pin the target rate to a fixed RPS until released';
+  const releaseBtn = byId<HTMLButtonElement>('releaseHoldBtn');
+  releaseBtn.hidden = bar.holdRps === undefined;
+  releaseBtn.disabled = !bar.releaseEnabled;
+  releaseBtn.title = bar.lockTitle || 'Release the active rate hold';
+
+  byId('autopilotGroup').hidden = !bar.showAutopilot;
+  const autopilotPill = byId('autopilotPill');
+  autopilotPill.hidden = !bar.autopilotPillText;
+  autopilotPill.textContent = bar.autopilotPillText;
+  const guardSloBtn = byId<HTMLButtonElement>('guardSloBtn');
+  guardSloBtn.hidden = bar.autopilotActive;
+  guardSloBtn.disabled = !bar.guardSloEnabled;
+  const stopAutopilotBtn = byId<HTMLButtonElement>('stopAutopilotBtn');
+  stopAutopilotBtn.hidden = !bar.autopilotActive;
+  stopAutopilotBtn.disabled = !bar.stopAutopilotEnabled;
+
   byId<HTMLButtonElement>('dropMarkBtn').disabled = !bar.markEnabled;
   const lastMark = byId('lastMark');
   lastMark.textContent = bar.lastMarkText;
@@ -278,6 +338,19 @@ function render(): void {
   setMetric('latency', state.p50 !== undefined
     ? (fmtMs(state.p50) + ' / ' + fmtMs(state.p95) + ' / ' + fmtMs(state.p99) + ' ms')
     : undefined);
+
+  const tooltips = buildWindowTooltips(state);
+  byId('card-errorRate').title = tooltips.errorRateTitle;
+  byId('card-latency').title = tooltips.latencyTitle;
+
+  const strip = buildErrorMixStrip(state);
+  const stripEl = byId('errorMixStrip');
+  stripEl.hidden = !strip.visible;
+  if (strip.visible) {
+    stripEl.textContent = strip.text;
+    stripEl.title = strip.title;
+    stripEl.className = 'error-mix-strip ' + (strip.clean ? 'clean' : 'errors');
+  }
 
   // The snapshot status line: from a `snap` event, or — for a clean stop — gg's closing message.
   const snapText = state.snapMessage || (state.status === 'stopped' ? state.message : undefined);

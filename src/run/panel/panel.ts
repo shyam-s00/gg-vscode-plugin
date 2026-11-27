@@ -4,7 +4,17 @@ import { getNonce, readTemplate, resolveAssetUris } from '../../webview/webviewA
 import type { UpgradeAction } from '../../installer/binarySource';
 import type { GgVersion } from '../../installer/version';
 import { isCommandError } from '../runner';
-import type { ControlCommandFailure, GgRunner, HeartbeatPayload, HeartbeatStageInfo, RunExitInfo, RunStartingInfo, StopPhase } from '../runner';
+import type {
+  ControlCommandFailure,
+  GgRunner,
+  HeartbeatErrorMix,
+  HeartbeatPayload,
+  HeartbeatStageInfo,
+  HeartbeatWindowHealth,
+  RunExitInfo,
+  RunStartingInfo,
+  StopPhase,
+} from '../runner';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Public types
@@ -24,20 +34,35 @@ export interface ChartPoint {
   targetRps: number;
 }
 
+export type EventSource = 'user' | 'agent' | 'autopilot';
+
 /** A `mark` event: `elapsedSec` is on gg's run clock. */
 export interface RunMark {
   label: string;
   elapsedSec: number;
   /** True when gg clamped a caller-supplied `elapsed_s` to `[0, now]`. */
   clamped?: boolean;
+  /** Non-user origin (`'agent'` | `'autopilot'`). Omitted for user marks. */
+  source?: EventSource;
 }
 
-/** An applied bias change. `elapsedSec` is the panel's run clock at ack arrival (bias acks carry no timestamp). */
+/** An applied bias change. `elapsedSec` is gg's `elapsed_s` when present, else the panel's run clock at ack arrival. */
 export interface RunBiasEvent {
   amount: number;
   /** gg's cumulative bias after this change. */
   cumulative: number;
   elapsedSec: number;
+  /** Non-user origin (`'agent'` | `'autopilot'`). Omitted for user bias changes. */
+  source?: EventSource;
+}
+
+/** A rate hold or release event applied during the run. */
+export interface RunHoldEvent {
+  /** Held target RPS; `undefined` when `released` is true. */
+  rps?: number;
+  released?: boolean;
+  elapsedSec: number;
+  source?: EventSource;
 }
 
 export interface RunPanelState {
@@ -80,6 +105,18 @@ export interface RunPanelState {
   controlNote?: string;
   marks: RunMark[];
   biasEvents: RunBiasEvent[];
+  holdEvents: RunHoldEvent[];
+
+  // ── Rate Hold, Autopilot & Live Health (gg v1.5+) ──────────────────────────
+  /** Active rate hold in RPS (`undefined` when not held). Driven by `heartbeat.hold_rps` and hold/release acks. */
+  holdRps?: number;
+  autopilotMode?: string;
+  autopilotState?: string;
+  autopilotReason?: string;
+  autopilotOutcome?: string;
+  ceilingRps?: number;
+  windowHealth?: HeartbeatWindowHealth;
+  errorMix?: HeartbeatErrorMix;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -89,7 +126,11 @@ export interface RunPanelState {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export function createEmptyState(): RunPanelState {
-  return { status: 'idle', stages: [], points: [], marks: [], biasEvents: [] };
+  return { status: 'idle', stages: [], points: [], marks: [], biasEvents: [], holdEvents: [] };
+}
+
+function nonUserSource(raw: string | undefined): EventSource | undefined {
+  return raw === 'autopilot' || raw === 'agent' ? raw : undefined;
 }
 
 /** Seconds on the panel's run clock (starts at the `started` event, so it ≈ gg's `elapsed_s`). */
@@ -136,6 +177,16 @@ export function applyHeartbeat(state: RunPanelState, payload: HeartbeatPayload, 
     }
     case 'heartbeat': {
       const elapsedSec = payload.elapsed_s ?? runClockSec(state, now);
+      const holdRps = typeof payload.hold_rps === 'number' && payload.hold_rps > 0 ? payload.hold_rps : undefined;
+      let autopilotMode = state.autopilotMode;
+      let autopilotState = state.autopilotState;
+      if (payload.autopilot) {
+        autopilotMode = payload.autopilot.mode;
+        autopilotState = payload.autopilot.state;
+      } else if (state.autopilotOutcome === undefined && state.autopilotState !== 'done') {
+        autopilotMode = undefined;
+        autopilotState = undefined;
+      }
       return {
         ...state,
         currentStage: payload.stage,
@@ -148,10 +199,28 @@ export function applyHeartbeat(state: RunPanelState, payload: HeartbeatPayload, 
         p99: payload.p99_ms,
         // gg's cumulative value always wins over anything displayed optimistically.
         bias: payload.bias ?? state.bias,
+        holdRps,
+        autopilotMode,
+        autopilotState,
+        windowHealth: payload.window ?? state.windowHealth,
+        errorMix: payload.window !== undefined ? payload.error_mix : state.errorMix,
         points: [
           ...state.points,
           { elapsedSec, actualRps: payload.actual_rps ?? 0, targetRps: payload.target_rps ?? 0 },
         ],
+      };
+    }
+    case 'autopilot': {
+      // Never plot `autopilot.elapsed_s` on the chart axis — it is relative to autopilot start, not run start.
+      const holdRps = typeof payload.hold_rps === 'number' && payload.hold_rps > 0 ? payload.hold_rps : state.holdRps;
+      return {
+        ...state,
+        autopilotMode: payload.mode ?? state.autopilotMode,
+        autopilotState: payload.state ?? state.autopilotState,
+        autopilotReason: payload.reason ?? state.autopilotReason,
+        autopilotOutcome: payload.outcome ?? state.autopilotOutcome,
+        ceilingRps: payload.ceiling_rps ?? state.ceilingRps,
+        holdRps,
       };
     }
     case 'ack': {
@@ -165,14 +234,53 @@ export function applyHeartbeat(state: RunPanelState, payload: HeartbeatPayload, 
       if (payload.command === 'bias' && typeof payload.bias === 'number') {
         // The ack carries only the new cumulative value; the applied delta is the difference.
         const previous = state.biasEvents.length ? state.biasEvents[state.biasEvents.length - 1].cumulative : 0;
+        const src = nonUserSource(payload.source);
         return {
           ...state,
           bias: payload.bias,
           controlNote: undefined,
           biasEvents: [
             ...state.biasEvents,
-            { amount: payload.bias - previous, cumulative: payload.bias, elapsedSec: payload.elapsed_s ?? runClockSec(state, now) },
+            {
+              amount: payload.bias - previous,
+              cumulative: payload.bias,
+              elapsedSec: payload.elapsed_s ?? runClockSec(state, now),
+              ...(src ? { source: src } : {}),
+            },
           ],
+        };
+      }
+      if (payload.command === 'hold') {
+        const holdRps = typeof payload.hold_rps === 'number' && payload.hold_rps > 0 ? payload.hold_rps : state.holdRps;
+        const src = nonUserSource(payload.source);
+        const holdEvents = typeof payload.hold_rps === 'number' && payload.hold_rps > 0
+          ? [...state.holdEvents, { rps: payload.hold_rps, elapsedSec: payload.elapsed_s ?? runClockSec(state, now), ...(src ? { source: src } : {}) }]
+          : state.holdEvents;
+        return { ...state, holdRps, holdEvents, controlNote: undefined };
+      }
+      if (payload.command === 'release') {
+        const src = nonUserSource(payload.source);
+        return {
+          ...state,
+          holdRps: undefined,
+          holdEvents: [
+            ...state.holdEvents,
+            { released: true, elapsedSec: payload.elapsed_s ?? runClockSec(state, now), ...(src ? { source: src } : {}) },
+          ],
+          controlNote: undefined,
+        };
+      }
+      if (payload.command === 'autopilot') {
+        const stopped = payload.state === 'done'
+          || payload.state === 'stopped'
+          || (typeof payload.message === 'string' && /stopped/i.test(payload.message));
+        return {
+          ...state,
+          controlNote: undefined,
+          autopilotMode: payload.mode ?? state.autopilotMode,
+          autopilotState: stopped ? 'done' : (payload.state ?? state.autopilotState ?? (payload.mode ? 'watching' : undefined)),
+          autopilotOutcome: stopped ? (payload.outcome ?? state.autopilotOutcome ?? 'stopped') : undefined,
+          // Preserves `state.holdRps` on autopilot stop until released or cleared by heartbeat.
         };
       }
       return state;
@@ -181,15 +289,17 @@ export function applyHeartbeat(state: RunPanelState, payload: HeartbeatPayload, 
       if (!isLive(state) || typeof payload.label !== 'string') {
         return state;
       }
+      const src = nonUserSource(payload.source);
       const mark: RunMark = {
         label: payload.label,
         elapsedSec: payload.elapsed_s ?? runClockSec(state, now),
         ...(payload.clamped ? { clamped: true } : {}),
+        ...(src ? { source: src } : {}),
       };
       const marks = [...state.marks, mark].sort((a, b) => a.elapsedSec - b.elapsedSec);
       return {
         ...state,
-        controlNote: undefined,
+        controlNote: src === 'autopilot' ? state.controlNote : undefined,
         marks,
       };
     }
@@ -201,6 +311,10 @@ export function applyHeartbeat(state: RunPanelState, payload: HeartbeatPayload, 
         status: keep ? state.status : 'finished',
         message: payload.message ?? state.message,
         stopPhase: undefined,
+        autopilotMode: payload.mode ?? state.autopilotMode,
+        autopilotState: state.autopilotMode || payload.mode ? 'done' : state.autopilotState,
+        autopilotOutcome: payload.outcome ?? state.autopilotOutcome,
+        ceilingRps: payload.ceiling_rps ?? state.ceilingRps,
       };
     }
     case 'stopped':
@@ -216,6 +330,10 @@ export function applyHeartbeat(state: RunPanelState, payload: HeartbeatPayload, 
         p50: payload.p50_ms ?? state.p50,
         p95: payload.p95_ms ?? state.p95,
         p99: payload.p99_ms ?? state.p99,
+        autopilotMode: payload.mode ?? state.autopilotMode,
+        autopilotState: state.autopilotMode || payload.mode ? 'done' : state.autopilotState,
+        autopilotOutcome: payload.outcome ?? state.autopilotOutcome,
+        ceilingRps: payload.ceiling_rps ?? state.ceilingRps,
       };
     case 'interrupted':
       return state.status === 'stopped'
@@ -307,6 +425,58 @@ function promptForMarkLabel(): Thenable<string | undefined> {
   });
 }
 
+async function promptForHoldRps(defaultRps?: number): Promise<number | undefined> {
+  const raw = await vscode.window.showInputBox({
+    title: 'Hold Target RPS',
+    prompt: 'Pin the target rate to a fixed integer RPS (>= 1) until released',
+    value: defaultRps && defaultRps >= 1 ? String(Math.round(defaultRps)) : undefined,
+    placeHolder: '100',
+    validateInput: (v) => {
+      const n = Number(v.trim());
+      return Number.isSafeInteger(n) && n >= 1 ? undefined : 'Enter a positive integer (>= 1)';
+    },
+  });
+  if (raw === undefined) {
+    return undefined;
+  }
+  const n = Number(raw.trim());
+  return Number.isSafeInteger(n) && n >= 1 ? n : undefined;
+}
+
+async function promptForSloGuard(): Promise<{ maxP99Ms: number; maxErrorRate: number } | undefined> {
+  const p99Raw = await vscode.window.showInputBox({
+    title: 'Autopilot SLO Guard — Max P99 Latency (ms)',
+    prompt: 'Clamp traffic when rolling p99 exceeds this threshold (milliseconds)',
+    value: '250',
+    placeHolder: '250',
+    ignoreFocusOut: true,
+    validateInput: (v) => {
+      const n = Number(v.trim());
+      return Number.isFinite(n) && n > 0 ? undefined : 'Enter a positive number (ms)';
+    },
+  });
+  if (p99Raw === undefined) {
+    return undefined;
+  }
+  const errRaw = await vscode.window.showInputBox({
+    title: 'Autopilot SLO Guard — Max Error Rate (%)',
+    prompt: 'Clamp traffic when rolling error rate exceeds this percentage (e.g. 1.0 = 1%)',
+    value: '1.0',
+    placeHolder: '1.0',
+    ignoreFocusOut: true,
+    validateInput: (v) => {
+      const n = Number(v.trim());
+      return Number.isFinite(n) && n >= 0 && n <= 100 ? undefined : 'Enter a percentage between 0 and 100';
+    },
+  });
+  if (errRaw === undefined) {
+    return undefined;
+  }
+  const maxP99Ms = Number(p99Raw.trim());
+  const maxErrorRate = Math.round(Number(errRaw.trim()) * 1e6) / 1e8;
+  return { maxP99Ms, maxErrorRate };
+}
+
 /**
  * Display-only facts about the binary a run uses, injected so `RunPanel` stays
  * decoupled from the installer. The `started` handshake — never these — gates controls.
@@ -318,6 +488,10 @@ export interface RunPanelOptions {
   resolveUpgradeAction?: (binaryPath: string) => UpgradeAction;
   /** Asks the user for a mark label (`undefined` = cancelled). Defaults to a VS Code input box; injectable for tests. */
   promptForMarkLabel?: () => Thenable<string | undefined>;
+  /** Asks the user for a hold RPS value (`undefined` = cancelled). Injectable for tests. */
+  promptForHoldRps?: (defaultRps?: number) => Thenable<number | undefined>;
+  /** Asks the user for SLO Guard thresholds (`undefined` = cancelled). Injectable for tests. */
+  promptForSloGuard?: () => Thenable<{ maxP99Ms: number; maxErrorRate: number } | undefined>;
   /** Runs a VS Code command. Defaults to `vscode.commands.executeCommand`; injectable for tests. */
   runCommand?: (command: string) => Thenable<unknown>;
   /** Clock source (`Date.now` by default); injectable for deterministic click-time tests. */
@@ -432,6 +606,22 @@ export class RunPanel implements vscode.Disposable, vscode.WebviewViewProvider {
         await this._requestMark();
         return;
 
+      case 'requestHold':
+        await this._requestHold();
+        return;
+
+      case 'releaseHold':
+        this.runner.sendRelease();
+        return;
+
+      case 'requestGuardSlo':
+        await this._requestGuardSlo();
+        return;
+
+      case 'stopAutopilot':
+        this.runner.sendAutopilotStop();
+        return;
+
       case 'upgrade':
         await this._runUpgradeAction();
         return;
@@ -455,6 +645,35 @@ export class RunPanel implements vscode.Disposable, vscode.WebviewViewProvider {
     }
     if (this.runner.sendMark(trimmed, clickedAt) === undefined) {
       this._state = { ...this._state, controlNote: 'Mark not sent — the run is no longer accepting commands' };
+      this._postState();
+    }
+  }
+
+  private async _requestHold(): Promise<void> {
+    if (!this.runner.isRunning) {
+      return;
+    }
+    const defaultRps = this._state.holdRps ?? this._state.targetRps ?? this._state.actualRps;
+    const rps = await (this.options.promptForHoldRps ?? promptForHoldRps)(defaultRps);
+    if (rps === undefined) {
+      return;
+    }
+    if (this.runner.sendHold(rps) === undefined) {
+      this._state = { ...this._state, controlNote: 'Hold not sent — the run is no longer accepting commands' };
+      this._postState();
+    }
+  }
+
+  private async _requestGuardSlo(): Promise<void> {
+    if (!this.runner.isRunning) {
+      return;
+    }
+    const opts = await (this.options.promptForSloGuard ?? promptForSloGuard)();
+    if (!opts) {
+      return;
+    }
+    if (this.runner.sendAutopilotStart({ mode: 'slo-guard', maxP99Ms: opts.maxP99Ms, maxErrorRate: opts.maxErrorRate }) === undefined) {
+      this._state = { ...this._state, controlNote: 'Autopilot not started — the run is no longer accepting commands' };
       this._postState();
     }
   }

@@ -225,6 +225,21 @@ suite('buildSnapViewHtml', () => {
       assert.ok(!html.includes('<script>alert(1)'));
       assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt; $&amp; $1 $`'));
     });
+
+    test('v1.5 snapshot renders Autopilot banner above manualChanges, Origin badge, and report buttons', () => {
+      const v15 = snapWithMeta('v15-agent', '2026-11-26T10:00:00Z', {
+        final_bias: 0,
+        origin: 'agent',
+        autopilot: { mode: 'find-ceiling', outcome: 'ceiling_found', ceiling_rps: 350 },
+        hold_events: [{ rps: 350, elapsed_s: 10, source: 'autopilot' }],
+      });
+      const html = buildSnapViewHtml(FAKE_WEBVIEW, FAKE_EXTENSION_URI, v15, 'v15-agent');
+      assert.ok(html.includes('id="originBadge"') && html.includes('Origin: 🤖 Agent'));
+      assert.ok(html.includes('id="autopilotBanner"') && html.includes('350 RPS'));
+      assert.ok(html.indexOf('id="autopilotBanner"') < html.indexOf('id="manualChanges"'));
+      assert.ok(html.includes('id="exportReportBtn"') && html.includes('id="copyReportMdBtn"'));
+      assert.ok(!html.includes('{{'));
+    });
   });
 });
 

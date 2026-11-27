@@ -171,6 +171,44 @@ nonWindows('GgRunner stdin control', () => {
       }
     });
 
+    test('hold, release, autopilot start/stop are capability-gated and tracked by ownsCommand', async function () {
+      this.timeout(8000);
+      const v13 = startFakeGg({ capabilities: ALL_CAPS });
+      try {
+        await v13.waitForEvents(1);
+        assert.strictEqual(v13.runner.sendHold(100), undefined);
+        assert.strictEqual(v13.runner.sendRelease(), undefined);
+        assert.strictEqual(v13.runner.sendAutopilotStart({ mode: 'slo-guard', maxP99Ms: 250, maxErrorRate: 0.01 }), undefined);
+        assert.strictEqual(v13.runner.sendAutopilotStop(), undefined);
+      } finally {
+        v13.cleanup();
+      }
+
+      const v15 = startFakeGg({ capabilities: ALL_V15_CAPS });
+      try {
+        await v15.waitForEvents(1);
+        assert.strictEqual(v15.runner.sendHold(0), undefined, 'invalid hold RPS rejected');
+        const hId = v15.runner.sendHold(120);
+        const rId = v15.runner.sendRelease();
+        const aStart = v15.runner.sendAutopilotStart({ mode: 'slo-guard', maxP99Ms: 250, maxErrorRate: 0.01 });
+        const aStop = v15.runner.sendAutopilotStop();
+        assert.deepStrictEqual([hId, rId, aStart, aStop], ['h_1', 'r_1', 'a_1', 'a_2']);
+        assert.strictEqual(v15.runner.ownsCommand(hId), true);
+        assert.strictEqual(v15.runner.ownsCommand(aStart), true);
+        assert.strictEqual(v15.runner.ownsCommand('c1'), false);
+        assert.strictEqual(v15.runner.ownsCommand(undefined), false);
+        await v15.waitFor(() => v15.events.filter((e) => e.event === 'ack').length === 4);
+        assert.deepStrictEqual(v15.received(), [
+          '{"id":"h_1","command":"hold","rps":120}\n',
+          '{"id":"r_1","command":"release"}\n',
+          '{"id":"a_1","command":"autopilot","action":"start","mode":"slo-guard","max_p99_ms":250,"max_error_rate":0.01}\n',
+          '{"id":"a_2","command":"autopilot","action":"stop"}\n',
+        ]);
+      } finally {
+        v15.cleanup();
+      }
+    });
+
     test('--control none (capabilities: []) sends nothing', async function () {
       this.timeout(5000);
       const run = startFakeGg({ capabilities: [] });

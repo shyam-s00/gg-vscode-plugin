@@ -349,3 +349,10 @@ const manualChanges = document.getElementById('manualChanges') as HTMLDetailsEle
 manualChanges?.addEventListener('toggle', () => {
   vscodeApi.postMessage({ type: 'manualChangesCollapsed', collapsed: !manualChanges.open });
 });
+
+document.getElementById('exportReportBtn')?.addEventListener('click', () => {
+  vscodeApi.postMessage({ type: 'exportReport' });
+});
+document.getElementById('copyReportMdBtn')?.addEventListener('click', () => {
+  vscodeApi.postMessage({ type: 'copyReportMarkdown' });
+});

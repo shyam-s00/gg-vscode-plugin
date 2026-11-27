@@ -6,6 +6,7 @@ import {
   describeManualChanges,
   summarizeTimeline,
   timelineRows,
+  type TimelineRow,
 } from './runTimeline';
 import type { SnapMeta } from './snapModel';
 
@@ -15,6 +16,59 @@ import type { SnapMeta } from './snapModel';
 
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function tagLabel(kind: TimelineRow['kind']): string {
+  switch (kind) {
+    case 'mark': return 'MARK';
+    case 'bias': return 'BIAS';
+    case 'hold': return 'HOLD';
+    case 'release': return 'RELEASE';
+  }
+}
+
+function sourceLabel(source: TimelineRow['source']): string {
+  switch (source) {
+    case 'autopilot': return '⚡ Autopilot';
+    case 'agent': return '🤖 Agent';
+    default: return 'User';
+  }
+}
+
+/**
+ * Renders the Snap View's Autopilot outcome banner above `#manualChanges`.
+ * Empty string when the snapshot has no `meta.autopilot`.
+ */
+export function renderAutopilotBanner(meta: SnapMeta | undefined): string {
+  const ap = meta?.autopilot;
+  if (!ap) {
+    return '';
+  }
+  const bits: string[] = [`<b>⚡ Autopilot (${esc(ap.mode)}):</b> ${esc(ap.outcome)}`];
+  if (typeof ap.ceiling_rps === 'number' && Number.isFinite(ap.ceiling_rps)) {
+    bits.push(`ceiling <b>${esc(String(ap.ceiling_rps))} RPS</b>`);
+  }
+  const params = ap.params;
+  if (params && typeof params === 'object') {
+    const limits: string[] = [];
+    if (typeof params.max_p99_ms === 'number') {
+      limits.push(`p99 ≤ ${params.max_p99_ms}ms`);
+    }
+    if (typeof params.max_error_rate === 'number') {
+      limits.push(`errors ≤ ${(params.max_error_rate * 100).toFixed(1)}%`);
+    }
+    if (limits.length) {
+      bits.push(`SLO: ${esc(limits.join(', '))}`);
+    }
+  }
+  return `<div class="autopilot-banner" id="autopilotBanner">${bits.join(' · ')}</div>`;
+}
+
+/** Renders the `Origin: 🤖 Agent` badge in Snap View's header when `meta.origin === 'agent'`. */
+export function renderOriginBadge(meta: SnapMeta | undefined): string {
+  return meta?.origin === 'agent'
+    ? '<span class="origin-badge" id="originBadge">Origin: 🤖 Agent</span>'
+    : '';
 }
 
 /**
@@ -34,7 +88,8 @@ export function renderManualChangesSection(meta: SnapMeta | undefined, collapsed
     .map((r) => `
         <tr class="mc-row">
           <td class="mc-time">${esc(r.time)}</td>
-          <td class="mc-kind"><span class="mc-tag mc-tag-${r.kind}">${r.kind === 'mark' ? 'MARK' : 'BIAS'}</span></td>
+          <td class="mc-kind"><span class="mc-tag mc-tag-${r.kind}">${tagLabel(r.kind)}</span></td>
+          <td class="mc-source">${esc(sourceLabel(r.source))}</td>
           <td class="mc-detail" title="${esc(r.detail)}">${esc(r.detail)}</td>
           <td class="mc-total">${esc(r.total)}</td>
         </tr>`)

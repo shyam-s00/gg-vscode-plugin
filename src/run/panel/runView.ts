@@ -7,13 +7,26 @@
 
 import { GgVersion, supportsV15 } from '../../installer/version';
 import { DEFAULT_STOP_LADDER_CONFIG } from '../stopLadder';
-import type { ChartPoint, RunPanelState } from './panel';
+import type { ChartPoint, EventSource, RunPanelState } from './panel';
 
 const CAP_BIAS = 'control.bias';
 const CAP_MARK = 'control.mark';
 const CAP_STOP = 'control.stop';
+const CAP_HOLD = 'control.hold';
+const CAP_AUTOPILOT = 'control.autopilot';
 
 const V15_UPGRADE_HINT = 'v1.5.0 adds Autopilot, Rate Hold & click-time marks';
+const AUTOPILOT_LOCK_TITLE = 'Locked while Autopilot is active (autopilot_active)';
+
+export function sourcePrefix(source: EventSource | undefined): string {
+  if (source === 'autopilot') {
+    return '⚡ ';
+  }
+  if (source === 'agent') {
+    return '🤖 ';
+  }
+  return '';
+}
 
 /** mm:ss, e.g. 18.4 -> "00:18". */
 export function formatClock(totalSec: number): string {
@@ -30,6 +43,15 @@ function isLive(s: RunPanelState): boolean {
 // ── Status & Stop button ─────────────────────────────────────────────────────
 
 export function buildStatusText(s: RunPanelState): string {
+  const outcomeSuffix = (): string => {
+    if (s.ceilingRps !== undefined) {
+      return ` — ceiling ${s.ceilingRps} RPS`;
+    }
+    if (s.autopilotOutcome) {
+      return ` — ${s.autopilotOutcome}`;
+    }
+    return '';
+  };
   switch (s.status) {
     case 'running': return 'RUNNING';
     case 'stopping':
@@ -38,8 +60,8 @@ export function buildStatusText(s: RunPanelState): string {
         case 'signalled': return 'STOPPING — signalling gg…';
         default: return 'STOPPING';
       }
-    case 'stopped': return 'STOPPED';
-    case 'finished': return 'FINISHED';
+    case 'stopped': return `STOPPED${outcomeSuffix()}`;
+    case 'finished': return `FINISHED${outcomeSuffix()}`;
     case 'interrupted': return 'INTERRUPTED';
     case 'error': return 'ERROR';
     default: return 'IDLE';
@@ -97,6 +119,20 @@ export interface ControlBarModel {
   noteText: string;
   /** Quiet upgrade hint on v1.3.x–v1.4.x binaries (`""` on v1.5+, pre-1.3, or unknown). */
   v15HintText: string;
+  /** Rate Hold controls (v1.5+). */
+  showHold: boolean;
+  holdRps: number | undefined;
+  holdBadgeText: string;
+  holdEnabled: boolean;
+  releaseEnabled: boolean;
+  /** Tooltip explaining why bias/hold controls are locked while autopilot runs. */
+  lockTitle: string;
+  /** Autopilot controls & pill (v1.5+). */
+  showAutopilot: boolean;
+  autopilotActive: boolean;
+  autopilotPillText: string;
+  guardSloEnabled: boolean;
+  stopAutopilotEnabled: boolean;
 }
 
 function formatBias(bias: number): string {
@@ -107,9 +143,28 @@ export function buildControlBar(s: RunPanelState): ControlBarModel {
   const caps = s.capabilities ?? [];
   const hasBias = caps.includes(CAP_BIAS);
   const hasMark = caps.includes(CAP_MARK);
-  const showBar = hasBias || hasMark || caps.includes(CAP_STOP);
+  const hasHold = caps.includes(CAP_HOLD);
+  const hasAutopilot = caps.includes(CAP_AUTOPILOT);
+  const showBar = hasBias || hasMark || hasHold || hasAutopilot || caps.includes(CAP_STOP);
   const running = s.status === 'running';
   const bias = s.bias ?? 0;
+
+  const autopilotActive = isLive(s)
+    && s.autopilotMode !== undefined
+    && s.autopilotState !== undefined
+    && s.autopilotState !== 'done'
+    && s.autopilotState !== 'stopped';
+
+  let autopilotPillText = '';
+  if (s.autopilotMode) {
+    if (autopilotActive) {
+      autopilotPillText = `⚡ ${s.autopilotMode}: ${s.autopilotState}`;
+    } else if (s.ceilingRps !== undefined) {
+      autopilotPillText = `⚡ ${s.autopilotMode}: ceiling ${s.ceilingRps} RPS`;
+    } else if (s.autopilotOutcome) {
+      autopilotPillText = `⚡ ${s.autopilotMode}: ${s.autopilotOutcome}`;
+    }
+  }
 
   const lastMark = s.marks.length ? s.marks[s.marks.length - 1] : undefined;
 
@@ -139,13 +194,78 @@ export function buildControlBar(s: RunPanelState): ControlBarModel {
     upgrade,
     biasText: formatBias(bias),
     biasClass: bias > 0 ? 'positive' : bias < 0 ? 'negative' : 'neutral',
-    steppersEnabled: hasBias && running,
-    resetEnabled: hasBias && running && bias !== 0,
+    steppersEnabled: hasBias && running && !autopilotActive,
+    resetEnabled: hasBias && running && !autopilotActive && bias !== 0,
     markEnabled: hasMark && running,
-    lastMarkText: lastMark ? `Last mark: “${lastMark.label}” at ${formatClock(lastMark.elapsedSec)}` : '',
-    lastMarkTitle: s.marks.map((m) => `${formatClock(m.elapsedSec)}  ${m.label}`).join('\n'),
+    lastMarkText: lastMark ? `Last mark: “${sourcePrefix(lastMark.source)}${lastMark.label}” at ${formatClock(lastMark.elapsedSec)}` : '',
+    lastMarkTitle: s.marks.map((m) => `${formatClock(m.elapsedSec)}  ${sourcePrefix(m.source)}${m.label}`).join('\n'),
     noteText: s.controlNote ?? '',
     v15HintText,
+    showHold: hasHold || s.holdRps !== undefined,
+    holdRps: s.holdRps,
+    holdBadgeText: s.holdRps !== undefined ? `📌 Hold ${s.holdRps} RPS` : '',
+    holdEnabled: hasHold && running && !autopilotActive,
+    releaseEnabled: hasHold && running && !autopilotActive && s.holdRps !== undefined,
+    lockTitle: autopilotActive ? AUTOPILOT_LOCK_TITLE : '',
+    showAutopilot: hasAutopilot || autopilotPillText.length > 0,
+    autopilotActive,
+    autopilotPillText,
+    guardSloEnabled: hasAutopilot && running && !autopilotActive,
+    stopAutopilotEnabled: hasAutopilot && running && autopilotActive,
+  };
+}
+
+// ── Live Error Mix strip & rolling window tooltips (gg v1.5+) ────────────────
+
+export interface ErrorMixStripModel {
+  visible: boolean;
+  clean: boolean;
+  text: string;
+  title: string;
+}
+
+export function buildErrorMixStrip(s: RunPanelState): ErrorMixStripModel {
+  if (!s.windowHealth) {
+    return { visible: false, clean: true, text: '', title: '' };
+  }
+  const mix = s.errorMix;
+  if (!mix || mix.sampled === 0) {
+    const winSec = mix?.window_s ?? 10;
+    return { visible: true, clean: true, text: `✓ No errors in the last ${winSec}s`, title: '' };
+  }
+
+  const parts: string[] = [];
+  if (mix.http_5xx > 0) { parts.push(`5xx: ${mix.http_5xx}`); }
+  if (mix.http_4xx > 0) { parts.push(`4xx: ${mix.http_4xx}`); }
+  if (mix.transport > 0) { parts.push(`transport: ${mix.transport}`); }
+  if (mix.extract > 0) { parts.push(`extract: ${mix.extract}`); }
+
+  const topCodes = (mix.top_codes ?? []).slice(0, 3).map((c) => `${c.code}×${c.n}`).join(', ');
+  const topEndpoints = (mix.top_endpoints ?? [])
+    .slice(0, 2)
+    .map((e) => `${e.endpoint} (${e.code ?? e.kind} ×${e.n})`)
+    .join(', ');
+
+  const summary = parts.length ? parts.join(' · ') : `${mix.sampled} errors`;
+  const suffix = [topCodes, topEndpoints].filter(Boolean).join(' · ');
+  const text = `Last ${mix.window_s}s: ${summary}${suffix ? ` — ${suffix}` : ''}${mix.capped ? ' (capped)' : ''}`;
+  const titleLines = (mix.top_endpoints ?? []).map((e) => `${e.endpoint}: ${e.n} (${e.code ?? e.kind})`);
+  return { visible: true, clean: false, text, title: titleLines.join('\n') };
+}
+
+export interface WindowTooltips {
+  errorRateTitle: string;
+  latencyTitle: string;
+}
+
+export function buildWindowTooltips(s: RunPanelState): WindowTooltips {
+  const w = s.windowHealth;
+  if (!w) {
+    return { errorRateTitle: '', latencyTitle: '' };
+  }
+  return {
+    errorRateTitle: `Last ${w.seconds}s window: ${(w.error_rate * 100).toFixed(2)}% errors (${w.samples} samples)`,
+    latencyTitle: `Last ${w.seconds}s window: p99 ${w.p99_ms.toFixed(2)} ms (${w.samples} samples)`,
   };
 }
 
@@ -207,9 +327,18 @@ export interface PlacedTick {
   full: string;
 }
 
+export interface PlacedHoldTick {
+  x: number;
+  text: string;
+  released: boolean;
+  clamped: boolean;
+  full: string;
+}
+
 export interface AnnotationLayoutInput {
   marks: RunPanelState['marks'];
   biasEvents: RunPanelState['biasEvents'];
+  holdEvents?: RunPanelState['holdEvents'];
   axis: ChartAxis;
   plotLeft: number;
   plotWidth: number;
@@ -237,7 +366,7 @@ function roughWidth(text: string): number {
  *    don't print over each other. The lines are always all drawn; the full
  *    text is the tooltip.
  */
-export function layoutAnnotations(input: AnnotationLayoutInput): { marks: PlacedMark[]; ticks: PlacedTick[] } {
+export function layoutAnnotations(input: AnnotationLayoutInput): { marks: PlacedMark[]; ticks: PlacedTick[]; holds: PlacedHoldTick[] } {
   const { axis, plotLeft, plotWidth } = input;
   const measure = input.measure ?? roughWidth;
   const maxRows = Math.max(1, input.maxRows ?? 3);
@@ -262,7 +391,8 @@ export function layoutAnnotations(input: AnnotationLayoutInput): { marks: Placed
     if (!at) {
       continue;
     }
-    const text = m.label.length > LABEL_MAX_CHARS ? `${m.label.slice(0, LABEL_MAX_CHARS - 1)}…` : m.label;
+    const prefixed = `${sourcePrefix(m.source)}${m.label}`;
+    const text = prefixed.length > LABEL_MAX_CHARS ? `${prefixed.slice(0, LABEL_MAX_CHARS - 1)}…` : prefixed;
     const width = measure(text);
     const labelOnLeft = at.x + LABEL_PAD_PX + width > plotRight;
     const start = labelOnLeft ? at.x - LABEL_PAD_PX - width : at.x + LABEL_PAD_PX;
@@ -274,7 +404,7 @@ export function layoutAnnotations(input: AnnotationLayoutInput): { marks: Placed
       row = rowEnd.indexOf(Math.min(...rowEnd));
     }
     rowEnd[row] = end;
-    marks.push({ x: at.x, row, text, full: `${formatClock(m.elapsedSec)}  ${m.label}`, labelOnLeft, labelWidth: width, clamped: at.clamped });
+    marks.push({ x: at.x, row, text, full: `${formatClock(m.elapsedSec)}  ${prefixed}`, labelOnLeft, labelWidth: width, clamped: at.clamped });
   }
 
   const ticks: PlacedTick[] = [];
@@ -283,20 +413,40 @@ export function layoutAnnotations(input: AnnotationLayoutInput): { marks: Placed
     if (!at) {
       continue;
     }
+    const prefix = sourcePrefix(b.source);
     ticks.push({
       x: at.x,
       amount: b.amount,
       cumulative: b.cumulative,
       clamped: at.clamped,
-      full: `${b.amount > 0 ? '+' : ''}${b.amount} RPS (bias now ${b.cumulative > 0 ? '+' : ''}${b.cumulative}) at ${formatClock(b.elapsedSec)}`,
+      full: `${prefix}${b.amount > 0 ? '+' : ''}${b.amount} RPS (bias now ${b.cumulative > 0 ? '+' : ''}${b.cumulative}) at ${formatClock(b.elapsedSec)}`,
     });
   }
-  return { marks, ticks };
+
+  const holds: PlacedHoldTick[] = [];
+  for (const h of input.holdEvents ?? []) {
+    const at = place(h.elapsedSec);
+    if (!at) {
+      continue;
+    }
+    const prefix = sourcePrefix(h.source);
+    const released = h.released === true || h.rps === undefined;
+    holds.push({
+      x: at.x,
+      text: released ? '📌 rel' : `📌 ${h.rps}`,
+      released,
+      clamped: at.clamped,
+      full: released
+        ? `${prefix}Hold released at ${formatClock(h.elapsedSec)}`
+        : `${prefix}Hold ${h.rps} RPS at ${formatClock(h.elapsedSec)}`,
+    });
+  }
+  return { marks, ticks, holds };
 }
 
 /** Tooltip text for the annotation nearest `x` within `tolerance` px, preferring marks over ticks. */
 export function annotationAt(
-  placed: { marks: PlacedMark[]; ticks: PlacedTick[] },
+  placed: { marks: PlacedMark[]; ticks: PlacedTick[]; holds?: PlacedHoldTick[] },
   x: number,
   tolerance = 5,
 ): string | undefined {
@@ -308,6 +458,7 @@ export function annotationAt(
     }
   };
   placed.ticks.forEach((t) => consider(t.x, t.full, 0.5));
+  (placed.holds ?? []).forEach((h) => consider(h.x, h.full, 0.25));
   placed.marks.forEach((m) => consider(m.x, m.full, 0));
   return best?.text;
 }

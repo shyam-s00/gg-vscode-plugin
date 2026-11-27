@@ -17,10 +17,12 @@
   <div class="metrics-row">
     <div class="metric-card"><div class="metric-label">Target RPS</div><div id="metric-targetRps" class="metric-value">—</div></div>
     <div class="metric-card"><div class="metric-label">Actual RPS</div><div id="metric-actualRps" class="metric-value">—</div></div>
-    <div class="metric-card"><div class="metric-label">Error Rate</div><div id="metric-errorRate" class="metric-value">—</div></div>
+    <div id="card-errorRate" class="metric-card"><div class="metric-label">Error Rate</div><div id="metric-errorRate" class="metric-value">—</div></div>
     <div class="metric-card"><div class="metric-label">Total Requests</div><div id="metric-totalRequests" class="metric-value">—</div></div>
-    <div class="metric-card"><div class="metric-label">Latency (p50 / p95 / p99)</div><div id="metric-latency" class="metric-value">—</div></div>
+    <div id="card-latency" class="metric-card"><div class="metric-label">Latency (p50 / p95 / p99)</div><div id="metric-latency" class="metric-value">—</div></div>
   </div>
+
+  <div id="errorMixStrip" class="error-mix-strip" hidden></div>
 
   <div id="liveControlBar" class="live-control-bar" hidden>
     <div class="control-group">
@@ -33,6 +35,16 @@
         <button id="biasUp10" class="btn-stepper" data-delta="10" title="Increase the target rate by 10 RPS">+10</button>
         <button id="biasReset" class="btn-stepper" title="Reset the bias back to 0">Reset</button>
       </div>
+    </div>
+    <div id="holdGroup" class="control-group" hidden>
+      <span id="holdBadge" class="hold-badge" hidden></span>
+      <button id="holdBtn" class="btn-stepper" title="Pin the target rate to a fixed RPS until released">Hold RPS</button>
+      <button id="releaseHoldBtn" class="btn-stepper" title="Release the active rate hold" hidden>Release Hold</button>
+    </div>
+    <div id="autopilotGroup" class="control-group" hidden>
+      <span id="autopilotPill" class="autopilot-pill" hidden></span>
+      <button id="guardSloBtn" class="btn-stepper" title="Start built-in SLO Guard autopilot">Guard SLO…</button>
+      <button id="stopAutopilotBtn" class="btn-stepper" title="Stop autopilot (active rate hold stays until released)" hidden>Stop Autopilot</button>
     </div>
     <div class="control-group">
       <button id="dropMarkBtn" class="btn-mark" title="Annotate this moment of the run with a label">Drop Mark</button>

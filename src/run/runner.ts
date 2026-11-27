@@ -4,11 +4,16 @@ import { BiasTracker } from './biasTracker';
 import {
   CommandIdGenerator,
   ControlCommandName,
+  encodeAutopilotStart,
+  encodeAutopilotStop,
   encodeBias,
+  encodeHold,
   encodeMark,
+  encodeRelease,
   encodeStop,
   exceedsLineLimit,
   isValidBiasAmount,
+  isValidHoldRps,
   isValidMarkLabel,
 } from './controlCommands';
 import { DEFAULT_STOP_LADDER_CONFIG, realTimers, StopLadder, type StopPhase, type StopRequestOutcome, type Timers } from './stopLadder';
@@ -184,6 +189,12 @@ export interface RunStartingInfo {
   binaryPath: string;
 }
 
+export interface AutopilotStartOptions {
+  mode: string;
+  maxP99Ms?: number;
+  maxErrorRate?: number;
+}
+
 /** A control command that could not be delivered to gg (stdin closed or broken). It never reached gg, so no reply will come. */
 export interface ControlCommandFailure {
   id: string;
@@ -284,6 +295,8 @@ interface RunSession {
   readonly ids: CommandIdGenerator;
   /** Commands written to gg and not yet answered (or failed), by id. */
   readonly pending: Map<string, ControlCommandName>;
+  /** All command ids sent by this runner during this session (for `ownsCommand`). */
+  readonly ownedIds: Set<string>;
   /** gg's bias plus the deltas still awaiting a reply. */
   readonly bias: BiasTracker;
   /** From the `started` handshake: `undefined` until then, and for pre-1.3 binaries. */
@@ -365,6 +378,11 @@ export class GgRunner {
     return this._session?.capabilities;
   }
 
+  /** True when `id` was issued by this runner during the current run session. */
+  ownsCommand(id: string | undefined): boolean {
+    return id !== undefined && (this._session?.ownedIds.has(id) ?? false);
+  }
+
   /** Fires synchronously at the start of every `start()`, after any previous run was asked to stop and before the new process spawns. */
   onStarting(listener: (info: RunStartingInfo) => void): Unsubscribe {
     return this._starting.on(listener);
@@ -406,6 +424,7 @@ export class GgRunner {
       proc,
       ids: new CommandIdGenerator(),
       pending: new Map(),
+      ownedIds: new Set(),
       bias: new BiasTracker(),
       winding: false,
       stdinBroken: false,
@@ -567,6 +586,34 @@ export class GgRunner {
     return this._send('stop', CONTROL_CAPABILITY.stop, (id) => encodeStop(id), true);
   }
 
+  /** Holds the target rate at `rps` (positive integer >= 1). Requires `control.hold`. */
+  sendHold(rps: number): string | undefined {
+    if (!isValidHoldRps(rps)) {
+      return undefined;
+    }
+    return this._send('hold', CONTROL_CAPABILITY.hold, (id) => encodeHold(id, rps));
+  }
+
+  /** Releases an active rate hold. Requires `control.hold`. */
+  sendRelease(): string | undefined {
+    return this._send('release', CONTROL_CAPABILITY.hold, (id) => encodeRelease(id));
+  }
+
+  /** Starts built-in autopilot mid-run (e.g. `slo-guard`). Requires `control.autopilot`. */
+  sendAutopilotStart(opts: AutopilotStartOptions): string | undefined {
+    if (!opts.mode?.trim()) {
+      return undefined;
+    }
+    return this._send('autopilot', CONTROL_CAPABILITY.autopilot, (id) =>
+      encodeAutopilotStart(id, opts.mode, opts.maxP99Ms, opts.maxErrorRate),
+    );
+  }
+
+  /** Stops an active built-in autopilot (the current hold stays until released). Requires `control.autopilot`. */
+  sendAutopilotStop(): string | undefined {
+    return this._send('autopilot', CONTROL_CAPABILITY.autopilot, (id) => encodeAutopilotStop(id));
+  }
+
   /** Routes one parsed event to subscribers, first updating what the session itself needs to know. */
   private _dispatch(session: RunSession, payload: HeartbeatPayload): void {
     if (payload.event === 'started') {
@@ -653,6 +700,7 @@ export class GgRunner {
       session.winding = true;
     }
     session.pending.set(id, command);
+    session.ownedIds.add(id);
     if (biasDelta !== undefined) {
       session.bias.sent(id, biasDelta);
     }

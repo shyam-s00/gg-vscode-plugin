@@ -253,6 +253,44 @@ nonWindows('run panel: messages from the webview', () => {
     });
   });
 
+  suite('hold & autopilot', () => {
+    test('requestHold, releaseHold, requestGuardSlo, and stopAutopilot relay to gg and update panel state', async function () {
+      this.timeout(8000);
+      const runner = newRunner();
+      const { panel, sendFromWebview } = createPanelWithFakeView(runner, {
+        promptForHoldRps: async () => 280,
+        promptForSloGuard: async () => ({ maxP99Ms: 200, maxErrorRate: 0.02 }),
+      });
+      const run = startFakeGg({ capabilities: ALL_V15_CAPS }, runner);
+      try {
+        await run.waitForEvents(1);
+        await sendFromWebview({ command: 'requestHold' });
+        await run.waitFor(() => panel.state.holdRps === 280);
+        assert.strictEqual(panel.state.holdEvents.length, 1);
+
+        await sendFromWebview({ command: 'requestGuardSlo' });
+        await run.waitFor(() => panel.state.autopilotMode === 'slo-guard' && panel.state.autopilotState === 'watching');
+
+        // Bias while autopilot is active returns autopilot_active error note without drifting state
+        await sendFromWebview({ command: 'bias', amount: 5 });
+        await run.waitFor(() => (panel.state.controlNote ?? '').includes('locked'));
+
+        // Stop autopilot preserves the active holdRps (280)
+        await sendFromWebview({ command: 'stopAutopilot' });
+        await run.waitFor(() => panel.state.autopilotState === 'done');
+        assert.strictEqual(panel.state.holdRps, 280, 'hold stays after autopilot stop');
+
+        // Release clears holdRps
+        await sendFromWebview({ command: 'releaseHold' });
+        await run.waitFor(() => panel.state.holdRps === undefined);
+        assert.strictEqual(panel.state.holdEvents.length, 2);
+      } finally {
+        run.cleanup();
+        panel.dispose();
+      }
+    });
+  });
+
   suite('upgrade', () => {
     const action = (over: Partial<UpgradeAction> = {}): UpgradeAction => ({
       kind: 'update', source: 'managed', label: 'Update gg', command: 'gg.checkForUpdates',

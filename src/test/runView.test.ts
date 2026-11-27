@@ -5,8 +5,10 @@ import { createEmptyState, RunPanelState } from '../run/panel/panel';
 import {
   annotationAt,
   buildControlBar,
+  buildErrorMixStrip,
   buildStatusText,
   buildStopButton,
+  buildWindowTooltips,
   chartPeak,
   computeAxis,
   formatClock,
@@ -15,6 +17,7 @@ import {
 import { DEFAULT_STOP_LADDER_CONFIG } from '../run/stopLadder';
 
 const ALL = ['control.bias', 'control.mark', 'control.stop'];
+const ALL_V15 = ['control.bias', 'control.mark', 'control.mark.elapsed', 'control.stop', 'control.hold', 'control.autopilot'];
 const st = (over: Partial<RunPanelState>): RunPanelState => ({ ...createEmptyState(), ...over });
 
 suite('formatClock', () => {
@@ -36,6 +39,8 @@ suite('status text & Stop button', () => {
     assert.strictEqual(buildStatusText(st({ status: 'stopping', stopPhase: 'signalled' })), 'STOPPING — signalling gg…');
     assert.strictEqual(buildStatusText(st({ status: 'stopped' })), 'STOPPED');
     assert.strictEqual(buildStatusText(st({ status: 'finished' })), 'FINISHED');
+    assert.strictEqual(buildStatusText(st({ status: 'finished', ceilingRps: 420, autopilotOutcome: 'ceiling_found' })), 'FINISHED — ceiling 420 RPS');
+    assert.strictEqual(buildStatusText(st({ status: 'stopped', autopilotOutcome: 'stopped' })), 'STOPPED — stopped');
     assert.strictEqual(buildStatusText(st({ status: 'interrupted' })), 'INTERRUPTED');
     assert.strictEqual(buildStatusText(st({ status: 'error' })), 'ERROR');
   });
@@ -151,6 +156,75 @@ suite('control bar', () => {
       assert.strictEqual(buildControlBar(st({ status: 'running', legacyMode: true, installedVersion: 'v1.2.0' })).v15HintText, '');
       assert.strictEqual(buildControlBar(st({ status: 'running', capabilities: [], legacyMode: false, installedVersion: 'v1.3.0' })).v15HintText, '');
       assert.strictEqual(buildControlBar(st({ status: 'running', capabilities: ALL, legacyMode: false })).v15HintText, '');
+    });
+  });
+
+  suite('v1.5 hold & autopilot controls', () => {
+    test('v1.3 binary hides hold and autopilot groups', () => {
+      const m = buildControlBar(st({ status: 'running', capabilities: ALL }));
+      assert.deepStrictEqual([m.showHold, m.showAutopilot], [false, false]);
+    });
+
+    test('autopilot active locks bias & hold controls and shows Stop Autopilot', () => {
+      const m = buildControlBar(st({
+        status: 'running', capabilities: ALL_V15, bias: 10, holdRps: 280,
+        autopilotMode: 'slo-guard', autopilotState: 'clamped',
+      }));
+      assert.strictEqual(m.autopilotActive, true);
+      assert.strictEqual(m.autopilotPillText, '⚡ slo-guard: clamped');
+      assert.strictEqual(m.steppersEnabled, false);
+      assert.strictEqual(m.resetEnabled, false);
+      assert.strictEqual(m.holdEnabled, false);
+      assert.strictEqual(m.releaseEnabled, false);
+      assert.ok(m.lockTitle.includes('autopilot_active'));
+      assert.strictEqual(m.guardSloEnabled, false);
+      assert.strictEqual(m.stopAutopilotEnabled, true);
+    });
+
+    test('after autopilot stop, hold badge and Release Hold remain visible while holdRps is set', () => {
+      const m = buildControlBar(st({
+        status: 'running', capabilities: ALL_V15, holdRps: 280,
+        autopilotMode: 'slo-guard', autopilotState: 'done', autopilotOutcome: 'stopped',
+      }));
+      assert.strictEqual(m.autopilotActive, false);
+      assert.strictEqual(m.holdBadgeText, '📌 Hold 280 RPS');
+      assert.strictEqual(m.releaseEnabled, true);
+      assert.strictEqual(m.holdEnabled, true);
+      assert.strictEqual(m.guardSloEnabled, true);
+      assert.strictEqual(m.stopAutopilotEnabled, false);
+    });
+  });
+
+  suite('errorMixStrip & window tooltips', () => {
+    test('hidden until a heartbeat carries windowHealth', () => {
+      assert.strictEqual(buildErrorMixStrip(st({ status: 'running' })).visible, false);
+      assert.deepStrictEqual(buildWindowTooltips(st({ status: 'running' })), { errorRateTitle: '', latencyTitle: '' });
+    });
+
+    test('shows clean message when windowHealth exists and errorMix is absent', () => {
+      const s = st({ status: 'running', windowHealth: { seconds: 5, p99_ms: 12.34, error_rate: 0, samples: 100 } });
+      const strip = buildErrorMixStrip(s);
+      assert.deepStrictEqual([strip.visible, strip.clean, strip.text], [true, true, '✓ No errors in the last 10s']);
+      const tips = buildWindowTooltips(s);
+      assert.ok(tips.errorRateTitle.includes('0.00%'));
+      assert.ok(tips.latencyTitle.includes('12.34 ms'));
+    });
+
+    test('shows error breakdown and top endpoints when errorMix.sampled > 0', () => {
+      const strip = buildErrorMixStrip(st({
+        status: 'running',
+        windowHealth: { seconds: 5, p99_ms: 80, error_rate: 0.25, samples: 100 },
+        errorMix: {
+          window_s: 10, sampled: 25, transport: 0, http_4xx: 10, http_5xx: 15, extract: 0, capped: false,
+          top_codes: [{ code: 503, n: 15 }, { code: 404, n: 10 }],
+          top_endpoints: [{ endpoint: 'GET /api/items', n: 15, code: 503, kind: 'http_5xx' }],
+        },
+      }));
+      assert.strictEqual(strip.visible, true);
+      assert.strictEqual(strip.clean, false);
+      assert.ok(strip.text.includes('5xx: 15'));
+      assert.ok(strip.text.includes('4xx: 10'));
+      assert.ok(strip.text.includes('GET /api/items'));
     });
   });
 
@@ -337,7 +411,25 @@ suite('annotation layout', () => {
   });
 
   test('nothing to place gives empty results', () => {
-    assert.deepStrictEqual(layoutAnnotations({ ...base, axis: fixed, marks: [], biasEvents: [] }), { marks: [], ticks: [] });
+    assert.deepStrictEqual(layoutAnnotations({ ...base, axis: fixed, marks: [], biasEvents: [] }), { marks: [], ticks: [], holds: [] });
+  });
+
+  test('prefixes autopilot and agent marks and lays out hold/release ticks', () => {
+    const placed = layoutAnnotations({
+      ...base, axis: fixed, biasEvents: [],
+      marks: [
+        { label: 'clamped', elapsedSec: 20, source: 'autopilot' },
+        { label: 'step', elapsedSec: 40, source: 'agent' },
+      ],
+      holdEvents: [
+        { rps: 250, elapsedSec: 60 },
+        { released: true, elapsedSec: 80 },
+      ],
+    });
+    assert.strictEqual(placed.marks[0].text, '⚡ clamped');
+    assert.strictEqual(placed.marks[1].text, '🤖 step');
+    assert.deepStrictEqual(placed.holds.map((h) => [h.text, h.released]), [['📌 250', false], ['📌 rel', true]]);
+    assert.strictEqual(annotationAt(placed, placed.holds[0].x), 'Hold 250 RPS at 01:00');
   });
 
   test('annotationAt finds the nearest annotation within tolerance, preferring marks', () => {

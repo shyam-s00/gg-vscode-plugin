@@ -85,10 +85,12 @@ suite('runPanel state transitions', () => {
         totalRequests: 999,
         marks: [{ label: 'old', elapsedSec: 3 }],
         biasEvents: [{ amount: 5, cumulative: 5, elapsedSec: 4 }],
+        holdEvents: [{ rps: 100, elapsedSec: 2 }],
       };
       const next = applyHeartbeat(dirty, { time: 't', event: 'started', profile: 'smoke' }, 2_000);
       assert.deepStrictEqual(next.marks, []);
       assert.deepStrictEqual(next.biasEvents, []);
+      assert.deepStrictEqual(next.holdEvents, []);
       assert.strictEqual(next.status, 'running');
       assert.strictEqual(next.totalRequests, undefined);
       assert.deepStrictEqual(next.points, []);
@@ -506,18 +508,56 @@ suite('runPanel state transitions', () => {
         assert.ok(auto.capabilities?.includes('control.mark.elapsed'));
         assert.ok(auto.capabilities?.includes('control.autopilot'));
         assert.ok(auto.points.length > 0);
+        assert.strictEqual(auto.autopilotMode, 'slo-guard');
+        assert.strictEqual(auto.autopilotState, 'done');
+        assert.strictEqual(auto.autopilotOutcome, 'stopped');
+        assert.ok(auto.windowHealth !== undefined);
         for (let i = 1; i < auto.marks.length; i++) {
           assert.ok(auto.marks[i].elapsedSec >= auto.marks[i - 1].elapsedSec, 'marks sorted');
         }
 
         const ceil = replay('stream-v150-find-ceiling');
         assert.strictEqual(ceil.legacyMode, false);
+        assert.strictEqual(ceil.autopilotMode, 'find-ceiling');
         assert.ok(ceil.points.length > 0);
+        assert.ok(ceil.marks.some((m) => m.source === 'autopilot'), 'unsolicited autopilot marks ingested');
 
         const errs = replay('stream-v150-errors');
         assert.strictEqual(errs.status, 'stopped');
         assert.strictEqual(errs.marks.find((m) => m.label === 'clicked-early')?.elapsedSec, 1.25);
         assert.strictEqual(errs.marks.find((m) => m.label === 'future-clamped')?.clamped, true);
+        assert.strictEqual(errs.holdEvents.length, 2, 'hold and release recorded');
+        assert.strictEqual(errs.holdRps, undefined, 'released before end');
+        assert.ok((errs.errorMix?.http_4xx ?? 0) > 0 && (errs.errorMix?.http_5xx ?? 0) > 0);
+      });
+    });
+
+    suite('v1.5 hold, autopilot & error_mix state transitions', () => {
+      test('autopilot event never adds a chart point and preserves hold_rps across autopilot stop', () => {
+        let s = live();
+        s = applyHeartbeat(s, at('autopilot', { mode: 'slo-guard', state: 'clamped', hold_rps: 280, elapsed_s: 0.5 }), 10_000);
+        assert.strictEqual(s.points.length, 0, 'autopilot elapsed_s never plotted');
+        assert.strictEqual(s.holdRps, 280);
+        assert.strictEqual(s.autopilotMode, 'slo-guard');
+        assert.strictEqual(s.autopilotState, 'clamped');
+
+        s = applyHeartbeat(s, at('ack', { command: 'autopilot', message: 'autopilot stopped; the current hold stays until released' }), 11_000);
+        assert.strictEqual(s.autopilotState, 'done');
+        assert.strictEqual(s.holdRps, 280, 'hold preserved after autopilot stop');
+      });
+
+      test('errorMix clears when a subsequent heartbeat carries window without error_mix', () => {
+        let s = live();
+        s = applyHeartbeat(s, at('heartbeat', {
+          window: { seconds: 5, p99_ms: 10, error_rate: 0.5, samples: 20 },
+          error_mix: { window_s: 10, sampled: 10, transport: 0, http_4xx: 0, http_5xx: 10, extract: 0, capped: false },
+        }), 1_000);
+        assert.strictEqual(s.errorMix?.http_5xx, 10);
+
+        s = applyHeartbeat(s, at('heartbeat', {
+          window: { seconds: 5, p99_ms: 5, error_rate: 0, samples: 20 },
+        }), 2_000);
+        assert.strictEqual(s.errorMix, undefined);
       });
     });
   });
