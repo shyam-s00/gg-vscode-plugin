@@ -9,6 +9,11 @@
 <div class="header">
   <div class="header-top">
     <h2>Snap: {{TAG}}</h2>
+    {{ORIGIN_BADGE}}
+    <div class="header-actions">
+      <button class="btn" id="copyReportMdBtn" title="Copy PR-ready Markdown report to clipboard">Copy PR Markdown</button>
+      <button class="btn" id="exportReportBtn" title="Export report as Markdown or HTML">Export Report…</button>
+    </div>
   </div>
   <div class="header-grid">
     <div class="header-item">
@@ -38,6 +43,7 @@
   </div>
 </div>
 
+{{AUTOPILOT_BANNER}}
 {{MANUAL_CHANGES}}
 
 <div class="split" id="splitPane">

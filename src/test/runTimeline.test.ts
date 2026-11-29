@@ -2,7 +2,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { renderManualChangesNotice, renderManualChangesSection } from '../snap/manualChangesHtml';
+import { renderAutopilotBanner, renderManualChangesNotice, renderManualChangesSection, renderOriginBadge } from '../snap/manualChangesHtml';
 import {
   absenceNote,
   buildRunTimeline,
@@ -55,7 +55,7 @@ suite('snapshot control data (real gg output)', () => {
     assert.strictEqual(m.final_bias, undefined);
     assert.strictEqual(m.marks, undefined);
     assert.strictEqual(m.bias_events, undefined);
-    assert.deepStrictEqual(readControlData(m), { marks: [], biasChanges: [], finalBias: undefined });
+    assert.deepStrictEqual(readControlData(m), { marks: [], biasChanges: [], holdEvents: [], finalBias: undefined });
   });
 
   test('the run length is read from zone-offset timestamps with microseconds', () => {
@@ -96,7 +96,10 @@ suite('buildRunTimeline', () => {
       marks: [{ label: 'm2', elapsed_s: 30 }, { label: 'm1', elapsed_s: 10 }],
       bias_events: [{ amount: 5, cumulative: 5, elapsed_s: 30 }, { amount: 5, cumulative: 10, elapsed_s: 5 }],
     }))!;
-    assert.deepStrictEqual(t.events.map((e) => (e.kind === 'mark' ? e.label : `bias${e.cumulative}`)), ['bias10', 'm1', 'm2', 'bias5']);
+    assert.deepStrictEqual(
+      t.events.map((e) => (e.kind === 'mark' ? e.label : e.kind === 'bias' ? `bias${e.cumulative}` : e.kind)),
+      ['bias10', 'm1', 'm2', 'bias5'],
+    );
   });
 
   test('marks only: the run length still comes from the timestamps', () => {
@@ -276,5 +279,67 @@ suite('manual changes HTML', () => {
     assert.ok(html.includes('target had 3 bias changes (final +15) and 2 marks.'));
     assert.ok(html.includes('Peak RPS and latency may not be like for like.'));
     assert.strictEqual(renderManualChangesNotice(fixtureMeta('snap-v120-plain.snap'), meta({ final_bias: 0 })), '');
+  });
+
+  suite('v1.5 snapshots (hold_events, source, autopilot, origin)', () => {
+    test('parses real v1.5.0 autopilot and find-ceiling snap fixtures cleanly', () => {
+      const auto = fixtureMeta('snap-v150-autopilot.snap');
+      assert.strictEqual(auto.autopilot?.mode, 'slo-guard');
+      const tAuto = buildRunTimeline(auto)!;
+      assert.ok(tAuto.marks.some((m) => m.source === 'autopilot'));
+      const html = renderManualChangesSection(auto, false);
+      assert.ok(html.includes('⚡ Autopilot'));
+      assert.ok(html.includes('User'));
+
+      const banner = renderAutopilotBanner(auto);
+      assert.ok(banner.includes('id="autopilotBanner"'));
+      assert.ok(banner.includes('slo-guard'));
+      assert.ok(banner.includes('p99 ≤ 30ms'));
+
+      const ceil = fixtureMeta('snap-v150-find-ceiling.snap');
+      assert.strictEqual(ceil.autopilot?.mode, 'find-ceiling');
+      assert.ok(renderAutopilotBanner(ceil).includes('find-ceiling'));
+    });
+
+    test('renders HOLD and RELEASE tags, source labels, and origin badge', () => {
+      const m = meta({
+        final_bias: 0,
+        origin: 'agent',
+        hold_events: [
+          { rps: 250, elapsed_s: 12, source: 'agent' },
+          { released: true, elapsed_s: 25, source: 'user' },
+        ],
+        autopilot: { mode: 'find-ceiling', outcome: 'ceiling_found', ceiling_rps: 420 },
+      });
+      const t = buildRunTimeline(m)!;
+      assert.deepStrictEqual(timelineRows(t), [
+        { time: '0:12', kind: 'hold', detail: 'Hold 250 RPS', total: '', source: 'agent' },
+        { time: '0:25', kind: 'release', detail: 'Release hold', total: '' },
+      ]);
+      assert.ok(summarizeTimeline(t).includes('2 holds'));
+
+      const html = renderManualChangesSection(m, false);
+      assert.ok(html.includes('mc-tag-hold') && html.includes('HOLD'));
+      assert.ok(html.includes('mc-tag-release') && html.includes('RELEASE'));
+      assert.ok(html.includes('🤖 Agent'));
+
+      assert.ok(renderAutopilotBanner(m).includes('420 RPS'));
+      assert.strictEqual(renderOriginBadge(m), '<span class="origin-badge" id="originBadge">Origin: 🤖 Agent</span>');
+      assert.strictEqual(renderOriginBadge(meta()), '');
+      assert.strictEqual(renderAutopilotBanner(fixtureMeta('snap-v120-plain.snap')), '');
+    });
+
+    test('describeManualChanges mentions holds and autopilot with like-for-like caveat', () => {
+      const plain = fixtureMeta('snap-v120-plain.snap');
+      const v15 = meta({
+        final_bias: 0,
+        hold_events: [{ rps: 100, elapsed_s: 5 }],
+        autopilot: { mode: 'slo-guard', outcome: 'completed' },
+      });
+      const notice = describeManualChanges(plain, v15)!;
+      assert.ok(notice.summary.includes('1 hold event'));
+      assert.ok(notice.summary.includes('autopilot (slo-guard)'));
+      assert.strictEqual(notice.caveat, 'Peak RPS and latency may not be like for like.');
+    });
   });
 });

@@ -1,5 +1,28 @@
 # Change Log
 
+## [4.0.0] - 2026-11-28
+
+### Added
+
+- **AI Cockpit & Copilot MCP Integration (`gg` v1.5.0+):**
+  - **Zero-config GitHub Copilot Agent Mode integration** via VS Code's `McpServerDefinitionProvider` (`gopherglide.gg`) backed by a lazily supervised per-workspace `gg mcp` daemon (gracefully guarded in VS Code forks such as Cursor, Windsurf, and VSCodium).
+  - **Configure AI Agents…** (`gg.configureAiAgents`, also accessible from the Run panel title bar) with live daemon/provider status, `--print` preview, 1-click setup for Copilot custom agents (`.github/agents/gg-*.agent.md`), `.vscode/mcp.json`, `.mcp.json` (`args: ["mcp", "--attach"]`), and `.claude/skills/gg/SKILL.md`, plus automatic `--attach` repair and `.git/info/exclude` helper.
+  - **Live AI agent run adoption:** runs started by an AI agent stream straight into the Run panel with a `🤖 STARTED BY AI AGENT` badge (and queue safely without clobbering an active user run).
+  - **Opt-in shared daemon routing & Allow AI Steer:** enable `gg.daemon.routeUserRuns` to route user runs through the shared `gg mcp` daemon and toggle **Allow AI Steer** per run.
+  - Auto-refreshes the Snaps tree on daemon `snap` / `finished` / `stopped` events, and syncs managed binary paths in MCP config files on update.
+- **Built-in Autopilot (`gg` v1.5.0+):**
+  - **Autopilot: Find Ceiling…** at the top of the profile picker and via `gg.runFindCeiling` — automatically ramps RPS until your p99 or error-rate SLO breaches and confirms the sustainable ceiling.
+  - **SLO Guard** optional protection step on `gg.run` / `gg.runConfig` and mid-run **Guard SLO…** / **Stop Autopilot** controls in the live dashboard.
+- **Rate Hold (`gg` v1.5.0+):** pin and release a fixed target RPS (`Hold RPS` / `Release Hold`) with a live `📌 Hold N RPS` badge and chart ticks. Stopping Autopilot preserves the active rate hold until released.
+- **Click-time marks (`gg` v1.5.0+):** `Drop Mark` captures the run clock when clicked (before the input box opens) so typing time never shifts the marker timestamp.
+- **Live Error Mix & rolling window health (`gg` v1.5.0+):** fixed-height 1-line error breakdown strip below the metric cards (4xx / 5xx / transport / extract + top codes & endpoints) and rolling-window tooltips on the Error Rate and Latency cards.
+- **Snapshot v1.5.0 enhancements & report export:**
+  - Snap View now displays an Autopilot outcome banner, `Origin: 🤖 Agent` header badge, `HOLD` / `RELEASE` timeline tags, and a `Source` column (`User`, `⚡ Autopilot`, `🤖 Agent`). Snap Diff notices also include holds and Autopilot runs.
+  - **Export Report (MD / HTML)…** (`gg.exportSnapReport`) and **Copy PR Markdown** (`gg.copySnapReportMarkdown`) in the Snaps toolbar, item context menu, and Snap View header.
+- **Run dashboard chart & diagnostics:**
+  - Responsive canvas resizing (`ResizeObserver`) that adapts smoothly when the bottom panel is resized horizontally or vertically, plus `mm:ss` X-axis elapsed-time ticks and vertical gridlines.
+  - Added **Output → Gopher Glide Daemon** channel for shared daemon lifecycle and SSE bridge diagnostics.
+
 ## [3.0.0] - 2026-10-19
 
 ### Added

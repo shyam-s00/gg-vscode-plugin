@@ -2,10 +2,13 @@ import type { RunPanelState } from './panel';
 import {
   annotationAt,
   buildControlBar,
+  buildErrorMixStrip,
   buildStatusText,
   buildStopButton,
+  buildWindowTooltips,
   chartPeak,
   computeAxis,
+  computeXAxisTicks,
   formatClock,
   layoutAnnotations,
 } from './runView';
@@ -37,6 +40,22 @@ byId('biasReset').addEventListener('click', () => {
 });
 byId('dropMarkBtn').addEventListener('click', () => {
   vscodeApi.postMessage({ command: 'requestMark' });
+});
+byId('holdBtn').addEventListener('click', () => {
+  vscodeApi.postMessage({ command: 'requestHold' });
+});
+byId('releaseHoldBtn').addEventListener('click', () => {
+  vscodeApi.postMessage({ command: 'releaseHold' });
+});
+byId('guardSloBtn').addEventListener('click', () => {
+  vscodeApi.postMessage({ command: 'requestGuardSlo' });
+});
+byId('stopAutopilotBtn').addEventListener('click', () => {
+  vscodeApi.postMessage({ command: 'stopAutopilot' });
+});
+byId<HTMLInputElement>('allowAiSteerCheckbox').addEventListener('change', (e) => {
+  const checked = (e.currentTarget as HTMLInputElement).checked;
+  vscodeApi.postMessage({ command: 'setAgentSteer', allow: checked });
 });
 byId('upgradeBtn').addEventListener('click', () => {
   vscodeApi.postMessage({ command: 'upgrade' });
@@ -116,7 +135,7 @@ function cssVar(name: string, fallback: string): string {
 }
 
 /** Last drawn annotation positions, for the hover tooltip. */
-let placedAnnotations: ReturnType<typeof layoutAnnotations> = { marks: [], ticks: [] };
+let placedAnnotations: ReturnType<typeof layoutAnnotations> = { marks: [], ticks: [], holds: [] };
 
 function drawChart(canvas: HTMLCanvasElement, s: RunPanelState): void {
   const ctx = canvas.getContext('2d')!;
@@ -124,27 +143,31 @@ function drawChart(canvas: HTMLCanvasElement, s: RunPanelState): void {
   const dpr = window.devicePixelRatio || 1;
   const w = canvas.clientWidth;
   const h = canvas.clientHeight;
+  if (w <= 0 || h <= 0) { return; }
   canvas.width = Math.round(w * dpr);
   canvas.height = Math.round(h * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
-  placedAnnotations = { marks: [], ticks: [] };
+  placedAnnotations = { marks: [], ticks: [], holds: [] };
 
   const axis = computeAxis(s);
   if (!axis) { return; }
 
   const axisColor = cssVar('--vscode-descriptionForeground', '#888');
   const markColor = cssVar('--vscode-charts-yellow', '#d29922');
+  const holdColor = cssVar('--vscode-charts-blue', '#58a6ff');
   const upColor = cssVar('--vscode-charts-green', '#3fb950');
   const downColor = cssVar('--vscode-charts-red', '#f85149');
 
-  const padding = { left: 40, right: 10, top: 10, bottom: 10 };
+  const padding = { left: 44, right: 14, top: 10, bottom: 24 };
   const plotW = w - padding.left - padding.right;
+  if (plotW <= 0) { return; }
 
   ctx.font = '10px sans-serif';
   placedAnnotations = layoutAnnotations({
     marks: s.marks,
     biasEvents: s.biasEvents,
+    holdEvents: s.holdEvents,
     axis,
     plotLeft: padding.left,
     plotWidth: plotW,
@@ -153,6 +176,7 @@ function drawChart(canvas: HTMLCanvasElement, s: RunPanelState): void {
   const labelRows = placedAnnotations.marks.reduce((m, p) => Math.max(m, p.row + 1), 0);
   padding.top += labelRows * 12; // headroom for staggered mark labels
   const plotH = h - padding.top - padding.bottom;
+  if (plotH <= 0) { return; }
 
   const peak = chartPeak(s);
   const { visible, xOffset, xMax } = axis;
@@ -160,8 +184,10 @@ function drawChart(canvas: HTMLCanvasElement, s: RunPanelState): void {
   function xPos(elapsedSec: number): number { return padding.left + ((elapsedSec - xOffset) / xMax) * plotW; }
   function yPos(value: number): number { return padding.top + plotH - (Math.min(value, peak) / peak) * plotH; }
 
-  ctx.strokeStyle = 'rgba(128,128,128,0.3)';
+  // Horizontal gridlines + Y-axis RPS labels
+  ctx.strokeStyle = 'rgba(128,128,128,0.28)';
   ctx.fillStyle = axisColor;
+  ctx.textAlign = 'left';
   [0, 0.5, 1].forEach((frac) => {
     const y = padding.top + plotH - frac * plotH;
     ctx.beginPath();
@@ -170,6 +196,29 @@ function drawChart(canvas: HTMLCanvasElement, s: RunPanelState): void {
     ctx.stroke();
     ctx.fillText(Math.round(peak * frac).toString(), 2, y + 3);
   });
+
+  // Vertical gridlines + X-axis elapsed time (mm:ss) ticks
+  const xTicks = computeXAxisTicks(axis, plotW);
+  const axisY = padding.top + plotH;
+  xTicks.forEach((tick) => {
+    const x = padding.left + tick.frac * plotW;
+    ctx.strokeStyle = 'rgba(128,128,128,0.16)';
+    ctx.beginPath();
+    ctx.moveTo(x, padding.top);
+    ctx.lineTo(x, axisY);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(128,128,128,0.45)';
+    ctx.beginPath();
+    ctx.moveTo(x, axisY);
+    ctx.lineTo(x, axisY + 4);
+    ctx.stroke();
+
+    ctx.fillStyle = axisColor;
+    ctx.textAlign = tick.frac <= 0.02 ? 'left' : tick.frac >= 0.98 ? 'right' : 'center';
+    ctx.fillText(tick.label, x, axisY + 14);
+  });
+  ctx.textAlign = 'left';
 
   ctx.setLineDash([4, 4]);
   ctx.strokeStyle = '#888';
@@ -221,6 +270,19 @@ function drawChart(canvas: HTMLCanvasElement, s: RunPanelState): void {
     ctx.lineTo(t.x, y + 6);
     ctx.stroke();
   });
+
+  // Hold / release ticks: short pin bar with `📌 N` near the bottom of the plot.
+  ctx.setLineDash([]);
+  ctx.lineWidth = 1.5;
+  placedAnnotations.holds.forEach((hd) => {
+    ctx.strokeStyle = holdColor;
+    ctx.fillStyle = holdColor;
+    ctx.beginPath();
+    ctx.moveTo(hd.x, padding.top + plotH - 12);
+    ctx.lineTo(hd.x, padding.top + plotH);
+    ctx.stroke();
+    ctx.fillText(hd.text, hd.x + 3, padding.top + plotH - 3);
+  });
 }
 
 function paintDynamic(): void {
@@ -242,13 +304,47 @@ function paintControls(): void {
   badge.className = 'bias-badge ' + bar.biasClass;
   document.querySelectorAll<HTMLButtonElement>('.btn-stepper[data-delta]').forEach((btn) => {
     btn.disabled = !bar.steppersEnabled;
+    if (bar.lockTitle) {
+      btn.title = bar.lockTitle;
+    }
   });
-  byId<HTMLButtonElement>('biasReset').disabled = !bar.resetEnabled;
+  const resetBtn = byId<HTMLButtonElement>('biasReset');
+  resetBtn.disabled = !bar.resetEnabled;
+  if (bar.lockTitle) {
+    resetBtn.title = bar.lockTitle;
+  }
+
+  byId('holdGroup').hidden = !bar.showHold;
+  const holdBadge = byId('holdBadge');
+  holdBadge.hidden = !bar.holdBadgeText;
+  holdBadge.textContent = bar.holdBadgeText;
+  const holdBtn = byId<HTMLButtonElement>('holdBtn');
+  holdBtn.disabled = !bar.holdEnabled;
+  holdBtn.title = bar.lockTitle || 'Pin the target rate to a fixed RPS until released';
+  const releaseBtn = byId<HTMLButtonElement>('releaseHoldBtn');
+  releaseBtn.hidden = bar.holdRps === undefined;
+  releaseBtn.disabled = !bar.releaseEnabled;
+  releaseBtn.title = bar.lockTitle || 'Release the active rate hold';
+
+  byId('autopilotGroup').hidden = !bar.showAutopilot;
+  const autopilotPill = byId('autopilotPill');
+  autopilotPill.hidden = !bar.autopilotPillText;
+  autopilotPill.textContent = bar.autopilotPillText;
+  const guardSloBtn = byId<HTMLButtonElement>('guardSloBtn');
+  guardSloBtn.hidden = bar.autopilotActive;
+  guardSloBtn.disabled = !bar.guardSloEnabled;
+  const stopAutopilotBtn = byId<HTMLButtonElement>('stopAutopilotBtn');
+  stopAutopilotBtn.hidden = !bar.autopilotActive;
+  stopAutopilotBtn.disabled = !bar.stopAutopilotEnabled;
+
   byId<HTMLButtonElement>('dropMarkBtn').disabled = !bar.markEnabled;
+  byId('allowAiSteerLabel').hidden = !bar.showAllowAiSteer;
+  byId<HTMLInputElement>('allowAiSteerCheckbox').checked = bar.allowAiSteerChecked;
   const lastMark = byId('lastMark');
   lastMark.textContent = bar.lastMarkText;
   lastMark.title = bar.lastMarkTitle;
   byId('controlNote').textContent = bar.noteText;
+  byId('v15Hint').textContent = bar.v15HintText;
 
   byId('legacyBanner').hidden = !bar.showLegacyBanner;
   byId('legacyVersionText').textContent = bar.legacyVersionText;
@@ -264,6 +360,7 @@ function paintControls(): void {
 function render(): void {
   byId('statusDot').className = 'status-dot status-' + state.status;
   byId('statusText').textContent = buildStatusText(state);
+  byId('agentOriginPill').hidden = state.origin !== 'agent';
   byId('profileText').textContent = state.profile ? ('profile: ' + state.profile) : '';
   paintDynamic();
   paintControls();
@@ -277,6 +374,19 @@ function render(): void {
   setMetric('latency', state.p50 !== undefined
     ? (fmtMs(state.p50) + ' / ' + fmtMs(state.p95) + ' / ' + fmtMs(state.p99) + ' ms')
     : undefined);
+
+  const tooltips = buildWindowTooltips(state);
+  byId('card-errorRate').title = tooltips.errorRateTitle;
+  byId('card-latency').title = tooltips.latencyTitle;
+
+  const strip = buildErrorMixStrip(state);
+  const stripEl = byId('errorMixStrip');
+  stripEl.hidden = !strip.visible;
+  if (strip.visible) {
+    stripEl.textContent = strip.text;
+    stripEl.title = strip.title;
+    stripEl.className = 'error-mix-strip ' + (strip.clean ? 'clean' : 'errors');
+  }
 
   // The snapshot status line: from a `snap` event, or — for a clean stop — gg's closing message.
   const snapText = state.snapMessage || (state.status === 'stopped' ? state.message : undefined);
@@ -304,6 +414,22 @@ byId('rpsChart').addEventListener('mousemove', (e: MouseEvent) => {
   const canvas = e.currentTarget as HTMLCanvasElement;
   canvas.title = annotationAt(placedAnnotations, e.offsetX) ?? '';
 });
+
+// Redraw the canvas crisply whenever the panel is resized horizontally or vertically.
+let resizeRaf: number | undefined;
+const scheduleChartRedraw = (): void => {
+  if (resizeRaf !== undefined) {
+    cancelAnimationFrame(resizeRaf);
+  }
+  resizeRaf = requestAnimationFrame(() => {
+    resizeRaf = undefined;
+    drawChart(byId<HTMLCanvasElement>('rpsChart'), state);
+  });
+};
+if (typeof ResizeObserver !== 'undefined') {
+  new ResizeObserver(scheduleChartRedraw).observe(byId('chartContainer'));
+}
+window.addEventListener('resize', scheduleChartRedraw);
 
 // Keeps the clock and the Stop button's Stopping… → Force Stop flip current between state messages.
 setInterval(() => {

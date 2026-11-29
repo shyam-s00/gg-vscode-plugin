@@ -61,7 +61,7 @@ export function buildConfigRunArgs(opts: ConfigRunOptions): string[] {
   return args;
 }
 
-function appendSnapAndReportingArgs(
+export function appendSnapAndReportingArgs(
   args: string[],
   snap: SnapOptions | undefined,
   heartbeatIntervalSeconds: number | undefined,

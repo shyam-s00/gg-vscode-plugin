@@ -1,0 +1,4 @@
+Gopher Glide (gg)
+  Version:    1.5.0
+  Commit:     2d8cfbe
+  Built:      2026-11-23T03:44:47Z

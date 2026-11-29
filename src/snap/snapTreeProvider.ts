@@ -6,6 +6,7 @@ import { handleAssert } from './assert/panel';
 import { loadSnaps, resolveSnapshotsDir } from './snapDataManager';
 import { showSnapDiff } from './diff/panel';
 import { handlePrune } from './prune/panel';
+import { handleCopySnapReportMarkdown, handleExportSnapReport } from './snapReport';
 import { showSnapView } from './view/panel';
 import type { LoadedSnap } from './snapModel';
 
@@ -131,6 +132,8 @@ export class SnapBrowser implements vscode.Disposable {
 
       vscode.commands.registerCommand('gg.refreshSnaps', () => this.refresh()),
       vscode.commands.registerCommand('gg.viewSnap', (item?: SnapTreeItem) => this._cmdView(item)),
+      vscode.commands.registerCommand('gg.exportSnapReport', (item?: SnapTreeItem | LoadedSnap) => this._cmdExportReport(item)),
+      vscode.commands.registerCommand('gg.copySnapReportMarkdown', (item?: SnapTreeItem | LoadedSnap) => this._cmdCopyReportMarkdown(item)),
       vscode.commands.registerCommand('gg.diffSnaps', () => this._cmdDiff()),
       vscode.commands.registerCommand('gg.assertSnaps', () => this._cmdAssert()),
       vscode.commands.registerCommand('gg.pruneSnaps', () => this._cmdPrune()),
@@ -161,13 +164,38 @@ export class SnapBrowser implements vscode.Disposable {
 
   // ── Command handlers ───────────────────────────────────────────────────────
 
+  private _resolveSnapArg(item?: SnapTreeItem | LoadedSnap): LoadedSnap | undefined {
+    if (!item) {
+      return this.selection[0]?.snap;
+    }
+    return 'snap' in item ? item.snap : item;
+  }
+
   private _cmdView(item?: SnapTreeItem): void {
-    const target = item?.snap ?? this.selection[0]?.snap;
+    const target = this._resolveSnapArg(item);
     if (!target) {
       vscode.window.showWarningMessage('Gopher Glide: Select a snapshot to view.');
       return;
     }
     showSnapView(target);
+  }
+
+  private _cmdExportReport(item?: SnapTreeItem | LoadedSnap): void {
+    const target = this._resolveSnapArg(item);
+    if (!target) {
+      vscode.window.showWarningMessage('Gopher Glide: Select a snapshot to export.');
+      return;
+    }
+    void handleExportSnapReport(this.configMgr, this.installer, target);
+  }
+
+  private _cmdCopyReportMarkdown(item?: SnapTreeItem | LoadedSnap): void {
+    const target = this._resolveSnapArg(item);
+    if (!target) {
+      vscode.window.showWarningMessage('Gopher Glide: Select a snapshot to copy.');
+      return;
+    }
+    void handleCopySnapReportMarkdown(this.configMgr, this.installer, target);
   }
 
   private _cmdDiff(): void {

@@ -27,10 +27,17 @@ export function formatElapsed(seconds: number): string {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
+export type TimelineSource = 'user' | 'agent' | 'autopilot';
+
+function normalizeSource(raw: unknown): TimelineSource | undefined {
+  return raw === 'autopilot' || raw === 'agent' ? raw : undefined;
+}
+
 export interface TimelineMark {
   kind: 'mark';
   label: string;
   elapsedSec: number;
+  source?: TimelineSource;
 }
 
 export interface TimelineBiasChange {
@@ -38,40 +45,73 @@ export interface TimelineBiasChange {
   amount: number;
   cumulative: number;
   elapsedSec: number;
+  source?: TimelineSource;
 }
 
-export type TimelineEvent = TimelineMark | TimelineBiasChange;
+export interface TimelineHoldEvent {
+  kind: 'hold' | 'release';
+  rps?: number;
+  elapsedSec: number;
+  source?: TimelineSource;
+}
+
+export type TimelineEvent = TimelineMark | TimelineBiasChange | TimelineHoldEvent;
 
 /** The control data in a snapshot, with anything malformed dropped. `finalBias` is `undefined` for pre-1.3 snapshots. */
 export interface ControlData {
   marks: TimelineMark[];
   biasChanges: TimelineBiasChange[];
+  holdEvents: TimelineHoldEvent[];
   finalBias: number | undefined;
 }
 
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
 
 /**
- * Reads `marks`, `bias_events` and `final_bias` defensively: absent, `null`
+ * Reads `marks`, `bias_events`, `hold_events` and `final_bias` defensively: absent, `null`
  * and `[]` all mean "none"; entries that are not well-formed are skipped
  * rather than failing the whole view.
  */
-export function readControlData(meta: Pick<SnapMeta, 'marks' | 'bias_events' | 'final_bias'> | undefined): ControlData {
+export function readControlData(
+  meta: Pick<SnapMeta, 'marks' | 'bias_events' | 'hold_events' | 'final_bias'> | undefined,
+): ControlData {
   const marks: TimelineMark[] = [];
   for (const m of Array.isArray(meta?.marks) ? meta.marks : []) {
     if (m && typeof m.label === 'string' && finite(m.elapsed_s)) {
-      marks.push({ kind: 'mark', label: m.label, elapsedSec: m.elapsed_s });
+      const source = normalizeSource(m.source);
+      marks.push({ kind: 'mark', label: m.label, elapsedSec: m.elapsed_s, ...(source ? { source } : {}) });
     }
   }
   const biasChanges: TimelineBiasChange[] = [];
   for (const b of Array.isArray(meta?.bias_events) ? meta.bias_events : []) {
     if (b && finite(b.amount) && finite(b.cumulative) && finite(b.elapsed_s)) {
-      biasChanges.push({ kind: 'bias', amount: b.amount, cumulative: b.cumulative, elapsedSec: b.elapsed_s });
+      const source = normalizeSource(b.source);
+      biasChanges.push({
+        kind: 'bias',
+        amount: b.amount,
+        cumulative: b.cumulative,
+        elapsedSec: b.elapsed_s,
+        ...(source ? { source } : {}),
+      });
+    }
+  }
+  const holdEvents: TimelineHoldEvent[] = [];
+  for (const h of Array.isArray(meta?.hold_events) ? meta.hold_events : []) {
+    if (h && finite(h.elapsed_s) && (h.released === true || finite(h.rps))) {
+      const source = normalizeSource(h.source);
+      const isRelease = h.released === true || !finite(h.rps);
+      holdEvents.push({
+        kind: isRelease ? 'release' : 'hold',
+        ...(isRelease ? {} : { rps: h.rps }),
+        elapsedSec: h.elapsed_s,
+        ...(source ? { source } : {}),
+      });
     }
   }
   marks.sort((a, b) => a.elapsedSec - b.elapsedSec);
   biasChanges.sort((a, b) => a.elapsedSec - b.elapsedSec);
-  return { marks, biasChanges, finalBias: finite(meta?.final_bias) ? meta.final_bias : undefined };
+  holdEvents.sort((a, b) => a.elapsedSec - b.elapsedSec);
+  return { marks, biasChanges, holdEvents, finalBias: finite(meta?.final_bias) ? meta.final_bias : undefined };
 }
 
 export interface RunTimeline {
@@ -79,7 +119,8 @@ export interface RunTimeline {
   durationSeconds: number;
   marks: TimelineMark[];
   biasChanges: TimelineBiasChange[];
-  /** Every event in time order; at the same instant a mark comes before a bias change. */
+  holdEvents: TimelineHoldEvent[];
+  /** Every event in time order; at the same instant a mark comes before bias/hold events. */
   events: TimelineEvent[];
   finalBias: number | undefined;
 }
@@ -94,22 +135,23 @@ function wallClockSeconds(meta: Pick<SnapMeta, 'start_time' | 'end_time'>): numb
   return seconds > 0 ? seconds : undefined;
 }
 
-/** `undefined` when the snapshot has no marks or bias events. */
+/** `undefined` when the snapshot has no marks, bias events, or hold events. */
 export function buildRunTimeline(meta: SnapMeta | undefined): RunTimeline | undefined {
   if (!meta) {
     return undefined;
   }
   const data = readControlData(meta);
-  if (!data.marks.length && !data.biasChanges.length) {
+  if (!data.marks.length && !data.biasChanges.length && !data.holdEvents.length) {
     return undefined;
   }
-  const events: TimelineEvent[] = [...data.marks, ...data.biasChanges].sort((a, b) => a.elapsedSec - b.elapsedSec);
+  const events: TimelineEvent[] = [...data.marks, ...data.biasChanges, ...data.holdEvents].sort((a, b) => a.elapsedSec - b.elapsedSec);
   const latest = events.reduce((m, e) => Math.max(m, e.elapsedSec), 0);
   const lastChange = data.biasChanges[data.biasChanges.length - 1];
   return {
     durationSeconds: Math.max(wallClockSeconds(meta) ?? 0, latest),
     marks: data.marks,
     biasChanges: data.biasChanges,
+    holdEvents: data.holdEvents,
     events,
     finalBias: data.finalBias ?? lastChange?.cumulative,
   };
@@ -121,6 +163,9 @@ export function summarizeTimeline(t: RunTimeline): string {
   if (t.biasChanges.length) {
     const count = `${t.biasChanges.length} bias ${t.biasChanges.length === 1 ? 'change' : 'changes'}`;
     parts.push(t.finalBias !== undefined ? `${count} (final ${formatSigned(t.finalBias)})` : count);
+  }
+  if (t.holdEvents.length) {
+    parts.push(`${t.holdEvents.length} ${t.holdEvents.length === 1 ? 'hold' : 'holds'}`);
   }
   if (t.marks.length) {
     parts.push(`${t.marks.length} ${t.marks.length === 1 ? 'mark' : 'marks'}`);
@@ -194,20 +239,30 @@ export function changeTiles(stats: ChangeStats, durationSeconds: number): Change
   ];
 }
 
-/** One line of the event list. `total` is the running bias after a bias change, empty for marks. */
+/** One line of the event list. `total` is the running bias after a bias change, empty for marks/holds. */
 export interface TimelineRow {
   time: string;
-  kind: 'mark' | 'bias';
+  kind: 'mark' | 'bias' | 'hold' | 'release';
   detail: string;
   total: string;
+  /** Non-user origin (`'agent'` | `'autopilot'`). Omitted for user events. */
+  source?: TimelineSource;
 }
 
 export function timelineRows(t: RunTimeline): TimelineRow[] {
-  return t.events.map((e) =>
-    e.kind === 'mark'
-      ? { time: formatElapsed(e.elapsedSec), kind: 'mark', detail: e.label, total: '' }
-      : { time: formatElapsed(e.elapsedSec), kind: 'bias', detail: `${formatSigned(e.amount)} RPS`, total: `total ${formatSigned(e.cumulative)}` },
-  );
+  return t.events.map((e) => {
+    const src = e.source ? { source: e.source } : {};
+    switch (e.kind) {
+      case 'mark':
+        return { time: formatElapsed(e.elapsedSec), kind: 'mark', detail: e.label, total: '', ...src };
+      case 'bias':
+        return { time: formatElapsed(e.elapsedSec), kind: 'bias', detail: `${formatSigned(e.amount)} RPS`, total: `total ${formatSigned(e.cumulative)}`, ...src };
+      case 'hold':
+        return { time: formatElapsed(e.elapsedSec), kind: 'hold', detail: `Hold ${e.rps} RPS`, total: '', ...src };
+      case 'release':
+        return { time: formatElapsed(e.elapsedSec), kind: 'release', detail: 'Release hold', total: '', ...src };
+    }
+  });
 }
 
 /**
@@ -220,7 +275,7 @@ export function absenceNote(meta: SnapMeta | undefined): string | undefined {
     return undefined;
   }
   const data = readControlData(meta);
-  if (data.marks.length || data.biasChanges.length) {
+  if (data.marks.length || data.biasChanges.length || data.holdEvents.length) {
     return undefined;
   }
   return data.finalBias !== undefined
@@ -233,44 +288,64 @@ export function absenceNote(meta: SnapMeta | undefined): string | undefined {
 interface Counts {
   marks: number;
   bias: number;
+  holds: number;
   finalBias: number;
+  autopilotMode?: string;
 }
 
 function counts(meta: SnapMeta | undefined): Counts {
   const data = readControlData(meta);
   const last = data.biasChanges[data.biasChanges.length - 1];
-  return { marks: data.marks.length, bias: data.biasChanges.length, finalBias: data.finalBias ?? last?.cumulative ?? 0 };
+  return {
+    marks: data.marks.length,
+    bias: data.biasChanges.length,
+    holds: data.holdEvents.length,
+    finalBias: data.finalBias ?? last?.cumulative ?? 0,
+    autopilotMode: meta?.autopilot?.mode,
+  };
 }
 
 function phrase(c: Counts): string {
-  if (c.bias === 0 && c.marks === 0) {
-    return 'no bias changes or marks';
-  }
   const plural = (n: number, one: string, many: string): string => (n === 1 ? one : many);
+  const extras: string[] = [];
+  if (c.holds > 0) {
+    extras.push(`${c.holds} ${plural(c.holds, 'hold event', 'hold events')}`);
+  }
+  if (c.autopilotMode) {
+    extras.push(`autopilot (${c.autopilotMode})`);
+  }
+  if (c.bias === 0 && c.marks === 0) {
+    if (extras.length === 0) {
+      return 'no bias changes or marks';
+    }
+    return extras.join(' and ');
+  }
   const bias = c.bias > 0 ? `${c.bias} bias ${plural(c.bias, 'change', 'changes')} (final ${formatSigned(c.finalBias)})` : 'no bias changes';
   const marks = c.marks > 0 ? `${c.marks} ${plural(c.marks, 'mark', 'marks')}` : 'no marks';
-  return `${bias} and ${marks}`;
+  const base = `${bias} and ${marks}`;
+  return extras.length ? `${base}, ${extras.join(', ')}` : base;
 }
 
 export interface ManualChangesNotice {
   summary: string;
-  /** Present when bias may have skewed the numbers being compared. */
+  /** Present when bias, holds, or autopilot may have skewed the numbers being compared. */
   caveat?: string;
 }
 
 /**
- * What each compared snapshot recorded. `undefined` when neither had marks or
- * bias changes. Manual bias matters to a diff because it changes the load, so
- * peak RPS and latency may not be like for like.
+ * What each compared snapshot recorded. `undefined` when neither had marks,
+ * bias changes, holds, or autopilot. Manual steering / autopilot matters to a
+ * diff because it changes the load, so peak RPS and latency may not be like for like.
  */
 export function describeManualChanges(baseline: SnapMeta | undefined, target: SnapMeta | undefined): ManualChangesNotice | undefined {
   const a = counts(baseline);
   const b = counts(target);
-  if (a.marks + a.bias + b.marks + b.bias === 0) {
+  const anyRateSteer = a.bias + b.bias + a.holds + b.holds > 0 || Boolean(a.autopilotMode || b.autopilotMode);
+  if (a.marks + b.marks === 0 && !anyRateSteer) {
     return undefined;
   }
   return {
     summary: `baseline had ${phrase(a)}; target had ${phrase(b)}.`,
-    caveat: a.bias + b.bias > 0 ? 'Peak RPS and latency may not be like for like.' : undefined,
+    caveat: anyRateSteer ? 'Peak RPS and latency may not be like for like.' : undefined,
   };
 }

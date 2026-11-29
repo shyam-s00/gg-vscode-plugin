@@ -3,7 +3,7 @@ import * as assert from 'assert';
 import { UpgradeAction } from '../installer/binarySource';
 import { MAX_BIAS_STEP } from '../run/panel/panel';
 import { GgRunner } from '../run/runner';
-import { ALL_CAPS, startFakeGg } from './fakeGg';
+import { ALL_CAPS, ALL_V15_CAPS, startFakeGg } from './fakeGg';
 import { createPanelWithFakeView } from './panelHarness';
 
 const nonWindows = process.platform === 'win32' ? suite.skip : suite;
@@ -202,6 +202,33 @@ nonWindows('run panel: messages from the webview', () => {
       panel.dispose();
     });
 
+    test('captures click-time elapsed_s before awaiting the prompt (v1.5+)', async function () {
+      this.timeout(8000);
+      const runner = newRunner();
+      let clockMs = 1_000;
+      const { panel, sendFromWebview } = createPanelWithFakeView(runner, {
+        now: () => clockMs,
+        promptForMarkLabel: async () => {
+          // User takes 24 seconds to finish typing.
+          clockMs = 43_000;
+          return 'slow-typed-mark';
+        },
+      });
+      const run = startFakeGg({ capabilities: ALL_V15_CAPS }, runner);
+      try {
+        await run.waitForEvents(1);
+        // Click Drop Mark at 00:18 (19_000 - 1_000 = 18_000ms).
+        clockMs = 19_000;
+        await sendFromWebview({ command: 'requestMark' });
+        await run.waitFor(() => panel.state.marks.length === 1);
+        assert.deepStrictEqual(run.received(), ['{"id":"m_1","command":"mark","label":"slow-typed-mark","elapsed_s":18}\n']);
+        assert.deepStrictEqual(panel.state.marks, [{ label: 'slow-typed-mark', elapsedSec: 18 }]);
+      } finally {
+        run.cleanup();
+        panel.dispose();
+      }
+    });
+
     test('the run ends while the prompt is open: nothing is sent and the user is told', async function () {
       this.timeout(8000);
       const runner = newRunner();
@@ -219,6 +246,44 @@ nonWindows('run panel: messages from the webview', () => {
         await pending;
         assert.strictEqual(panel.state.controlNote, 'Mark not sent — the run is no longer accepting commands');
         assert.ok(!run.received().some((l) => l.includes('too late')));
+      } finally {
+        run.cleanup();
+        panel.dispose();
+      }
+    });
+  });
+
+  suite('hold & autopilot', () => {
+    test('requestHold, releaseHold, requestGuardSlo, and stopAutopilot relay to gg and update panel state', async function () {
+      this.timeout(8000);
+      const runner = newRunner();
+      const { panel, sendFromWebview } = createPanelWithFakeView(runner, {
+        promptForHoldRps: async () => 280,
+        promptForSloGuard: async () => ({ maxP99Ms: 200, maxErrorRate: 0.02 }),
+      });
+      const run = startFakeGg({ capabilities: ALL_V15_CAPS }, runner);
+      try {
+        await run.waitForEvents(1);
+        await sendFromWebview({ command: 'requestHold' });
+        await run.waitFor(() => panel.state.holdRps === 280);
+        assert.strictEqual(panel.state.holdEvents.length, 1);
+
+        await sendFromWebview({ command: 'requestGuardSlo' });
+        await run.waitFor(() => panel.state.autopilotMode === 'slo-guard' && panel.state.autopilotState === 'watching');
+
+        // Bias while autopilot is active returns autopilot_active error note without drifting state
+        await sendFromWebview({ command: 'bias', amount: 5 });
+        await run.waitFor(() => (panel.state.controlNote ?? '').includes('locked'));
+
+        // Stop autopilot preserves the active holdRps (280)
+        await sendFromWebview({ command: 'stopAutopilot' });
+        await run.waitFor(() => panel.state.autopilotState === 'done');
+        assert.strictEqual(panel.state.holdRps, 280, 'hold stays after autopilot stop');
+
+        // Release clears holdRps
+        await sendFromWebview({ command: 'releaseHold' });
+        await run.waitFor(() => panel.state.holdRps === undefined);
+        assert.strictEqual(panel.state.holdEvents.length, 2);
       } finally {
         run.cleanup();
         panel.dispose();

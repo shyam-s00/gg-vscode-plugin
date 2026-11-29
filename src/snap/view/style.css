@@ -3,8 +3,12 @@ body { font-family: var(--vscode-font-family); font-size: var(--vscode-font-size
 
 /* Header styling */
 .header { display: flex; flex-direction: column; gap: 12px; margin-bottom: 16px; }
+.header-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .header-top h2 { margin: 0; font-size: 14px; display: flex; align-items: center; gap: 8px; }
 .header-top h2::before { content: ''; display: inline-block; width: 10px; height: 10px; border-radius: 50%; background-color: #3fb950; }
+.header-actions { margin-left: auto; display: flex; gap: 6px; }
+.origin-badge { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 10px; background: rgba(163, 113, 247, 0.2); color: #d2a8ff; }
+.autopilot-banner { flex: none; margin-bottom: 10px; padding: 7px 10px; border-radius: 4px; font-size: 12px; background: rgba(88, 166, 255, 0.12); border: 1px solid rgba(88, 166, 255, 0.4); }
 
 .header-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--vscode-panel-border); }
 .header-item { display: flex; flex-direction: column; gap: 4px; }
@@ -98,12 +102,15 @@ td.id-cell { font-family: var(--vscode-editor-font-family); font-size: 12px; }
 .mc-table td { padding: 3px 8px; white-space: nowrap; }
 .mc-row + .mc-row td { border-top: 1px solid var(--vscode-panel-border); }
 .mc-time { color: var(--vscode-descriptionForeground); font-variant-numeric: tabular-nums; width: 52px; }
-.mc-kind { width: 62px; }
+.mc-kind { width: 68px; }
+.mc-source { width: 88px; font-size: 11px; color: var(--vscode-descriptionForeground); }
 .mc-detail { overflow: hidden; text-overflow: ellipsis; }
 .mc-total { width: 96px; color: var(--vscode-descriptionForeground); font-variant-numeric: tabular-nums; text-align: right; }
 .mc-tag { font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 8px; color: var(--vscode-editor-background); }
 .mc-tag-mark { background: var(--vscode-charts-yellow, #d29922); }
 .mc-tag-bias { background: var(--vscode-charts-blue, #58a6ff); }
+.mc-tag-hold { background: var(--vscode-charts-orange, #db6d28); }
+.mc-tag-release { background: var(--vscode-charts-green, #3fb950); }
 .mc-tiles { flex: 0 1 300px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 /* Side by side, the list is exactly as tall as the figures beside it (it scrolls if it has more rows).
    `height: 0; min-height: 100%` stops the list from setting the row height itself. */

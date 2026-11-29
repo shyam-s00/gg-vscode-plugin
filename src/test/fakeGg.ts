@@ -20,8 +20,14 @@ if (cfg.capabilities) { started.protocol_version = 1; started.capabilities = cfg
 emit(started);
 
 let bias = 0;
+let holdRps = undefined;
+let autopilotActive = false;
 if (cfg.heartbeatMs) {
-  setInterval(() => emit({ event: 'heartbeat', stage: 1, total_stages: 1, target_rps: 10 + bias, actual_rps: 10, total_requests: 1, bias }), cfg.heartbeatMs);
+  setInterval(() => emit({
+    event: 'heartbeat', stage: 1, total_stages: 1, target_rps: (holdRps ?? (10 + bias)), actual_rps: 10, total_requests: 1, bias,
+    ...(holdRps !== undefined ? { hold_rps: holdRps } : {}),
+    ...(autopilotActive ? { autopilot: { mode: 'slo-guard', state: 'watching' } } : {}),
+  }), cfg.heartbeatMs);
 }
 
 if (cfg.closeStdin) {
@@ -32,11 +38,31 @@ if (cfg.closeStdin) {
     let c;
     try { c = JSON.parse(line); } catch { emit({ event: 'error', reason: 'parse_error', message: 'bad line' }); return; }
     if (c.command === 'bias') {
+      if (autopilotActive) { emit({ event: 'error', id: c.id, command: 'bias', reason: 'autopilot_active', message: 'bias is locked while autopilot is running' }); return; }
       if (!Number.isInteger(c.amount) || c.amount === 0 || (cfg.rejectAmounts || []).includes(c.amount)) { emit({ event: 'error', id: c.id, command: 'bias', reason: 'invalid_argument', message: 'amount must be a non-zero integer' }); return; }
       bias += c.amount;
       emit({ event: 'ack', id: c.id, command: 'bias', bias });
+    } else if (c.command === 'hold') {
+      if (autopilotActive) { emit({ event: 'error', id: c.id, command: 'hold', reason: 'autopilot_active', message: 'hold is locked while autopilot is running' }); return; }
+      if (!Number.isInteger(c.rps) || c.rps < 1) { emit({ event: 'error', id: c.id, command: 'hold', reason: 'invalid_argument', message: 'rps must be >= 1' }); return; }
+      holdRps = c.rps;
+      emit({ event: 'ack', id: c.id, command: 'hold', hold_rps: holdRps, elapsed_s: 2.0 });
+    } else if (c.command === 'release') {
+      holdRps = undefined;
+      emit({ event: 'ack', id: c.id, command: 'release', elapsed_s: 3.0 });
+    } else if (c.command === 'autopilot') {
+      if (c.action === 'start') {
+        autopilotActive = true;
+        emit({ event: 'ack', id: c.id, command: 'autopilot', mode: c.mode, state: 'watching', elapsed_s: 2.5 });
+      } else if (c.action === 'stop') {
+        autopilotActive = false;
+        emit({ event: 'ack', id: c.id, command: 'autopilot', message: 'autopilot stopped; the current hold stays until released', elapsed_s: 4.0 });
+      }
     } else if (c.command === 'mark') {
-      emit({ event: 'mark', id: c.id, label: c.label, elapsed_s: 1.5 });
+      const hasElapsed = typeof c.elapsed_s === 'number';
+      const clamped = hasElapsed && c.elapsed_s > 100;
+      const elapsed_s = clamped ? 100 : (hasElapsed ? c.elapsed_s : 1.5);
+      emit({ event: 'mark', id: c.id, label: c.label, elapsed_s, ...(clamped ? { clamped: true } : {}) });
     } else if (c.command === 'stop') {
       if (cfg.ignoreStop) { return; }
       emit({ event: 'ack', id: c.id, command: 'stop' });
@@ -131,3 +157,4 @@ export function startFakeGg(options: FakeGgOptions = {}, runner = new GgRunner({
 }
 
 export const ALL_CAPS = ['control.bias', 'control.mark', 'control.stop'];
+export const ALL_V15_CAPS = ['control.bias', 'control.mark', 'control.mark.elapsed', 'control.stop', 'control.hold', 'control.autopilot'];

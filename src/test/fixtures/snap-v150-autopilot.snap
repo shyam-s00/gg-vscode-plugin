@@ -1,0 +1,120 @@
+{
+  "version": 1,
+  "meta": {
+    "tag": "v150-autopilot",
+    "profile_name": "soak",
+    "profile_scale": 0.2,
+    "start_time": "2026-11-26T16:40:38.735052-04:00",
+    "end_time": "2026-11-26T16:40:47.229994-04:00",
+    "peak_rps": 40,
+    "total_requests": 313,
+    "config_hash": "sha256:87ae16f8cadf4f12318a43fdc12cc85b19c58b87ba3f85e27c4ad3c313156e05",
+    "snap_settings": {
+      "sample_rate": 0.05,
+      "max_samples": 200,
+      "max_body_kb": 0
+    },
+    "final_bias": 0,
+    "marks": [
+      {
+        "label": "spike-started",
+        "elapsed_s": 2.5
+      },
+      {
+        "label": "Autopilot SLO Guard triggered: p99=63ms \u003e 30ms, errors=10.4% \u003e 5.0%; top failing: GET /api/items 503; clamping 40 to 28 RPS",
+        "elapsed_s": 5.001321208,
+        "source": "autopilot"
+      }
+    ],
+    "autopilot": {
+      "mode": "slo-guard",
+      "outcome": "stopped",
+      "params": {
+        "mode": "slo-guard",
+        "max_p99_ms": 30,
+        "max_error_rate": 0.05,
+        "min_samples": 10,
+        "settle_s": 2,
+        "step_interval_s": 1,
+        "max_duration_s": 15,
+        "recover_hold_s": 2
+      },
+      "events": [
+        {
+          "state": "watching",
+          "reason": "watching p99 \u003c= 30ms, errors \u003c= 5.0%",
+          "elapsed_s": 0
+        },
+        {
+          "state": "clamped",
+          "hold_rps": 28,
+          "reason": "clamped to 28 RPS (p99=63ms \u003e 30ms, errors=10.4% \u003e 5.0%)",
+          "elapsed_s": 5
+        },
+        {
+          "state": "done",
+          "hold_rps": 28,
+          "reason": "run ended",
+          "outcome": "stopped",
+          "elapsed_s": 8.5
+        }
+      ]
+    }
+  },
+  "endpoints": [
+    {
+      "id": "GET:http://127.0.0.1:52847/api/items",
+      "status_dist": {
+        "200": 0.8846153846153846,
+        "503": 0.11538461538461539
+      },
+      "latency": {
+        "p50": 0,
+        "p95": 61.24999999999999,
+        "p99": 62,
+        "max": 63
+      },
+      "payload_size": {
+        "avg": 11.346153846153847,
+        "p95": 12,
+        "max": 12
+      },
+      "error_rate": 0.11538461538461539,
+      "request_count": 156,
+      "body_samples_observed": 15,
+      "body_samples_stored": 15,
+      "schema": {
+        "sample_count": 15,
+        "fields": {
+          "ok": {
+            "type": "boolean",
+            "presence": 1,
+            "stability": "STABLE"
+          }
+        }
+      }
+    },
+    {
+      "id": "GET:http://127.0.0.1:52847/api/ping",
+      "status_dist": {
+        "200": 0.9299363057324841,
+        "503": 0.07006369426751592
+      },
+      "latency": {
+        "p50": 0,
+        "p95": 62,
+        "p99": 62,
+        "max": 64
+      },
+      "payload_size": {
+        "avg": 11.343949044585987,
+        "p95": 12,
+        "max": 12
+      },
+      "error_rate": 0.07006369426751592,
+      "request_count": 157,
+      "body_samples_observed": 0,
+      "body_samples_stored": 0
+    }
+  ]
+}

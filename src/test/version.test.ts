@@ -2,12 +2,13 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { GgVersion, isUpdateAvailable } from '../installer/version';
+import { GgVersion, isUpdateAvailable, supportsV15 } from '../installer/version';
 
 // Real `gg --version` output, captured from release/dev builds (src/test/fixtures).
 const fixture = (name: string): string => fs.readFileSync(path.join(__dirname, 'fixtures', name), 'utf-8');
 const OUTPUT_V120 = fixture('version-v120.txt');
 const OUTPUT_V130 = fixture('version-v130.txt');
+const OUTPUT_V150 = fixture('version-v150.txt');
 const OUTPUT_DEV = fixture('version-dev.txt');
 
 function v(raw: string): GgVersion {
@@ -116,5 +117,22 @@ suite('isUpdateAvailable', () => {
 
   test('an older dev build is still outdated', () => {
     assert.strictEqual(isUpdateAvailable(v('v1.2.9-dev'), v('v1.3.0')), true);
+  });
+});
+
+suite('MIN_V15_VERSION & supportsV15', () => {
+  test('MIN_V15_VERSION is v1.5.0', () => {
+    assert.strictEqual(GgVersion.MIN_V15_VERSION.toString(), 'v1.5.0');
+  });
+
+  test('supportsV15 boundaries', () => {
+    assert.strictEqual(supportsV15(undefined), false);
+    assert.strictEqual(supportsV15(v('1.2.0')), false);
+    assert.strictEqual(supportsV15(v('1.3.0')), false);
+    assert.strictEqual(supportsV15(v('1.4.9')), false);
+    assert.strictEqual(supportsV15(v('1.5.0')), true);
+    assert.strictEqual(supportsV15(v('v1.5.0-dev')), true);
+    assert.strictEqual(supportsV15(v('2.0.0')), true);
+    assert.strictEqual(supportsV15(v(OUTPUT_V150)), true);
   });
 });
