@@ -1,7 +1,7 @@
 {
   "name": "gg-plugin",
   "displayName": "Gopher Glide",
-  "description": "API load testing and regression snapshots from your .http files — steer runs live with bias and marks. A lightweight k6/Gatling/Locust alternative.",
+  "description": "API load testing, built-in Autopilot, AI Agent MCP integration, and regression snapshots from your .http files. A lightweight k6/Gatling/Locust alternative.",
   "version": "4.0.0",
   "packageManager": "pnpm@11.4.0",
   "publisher": "gopherglide",
@@ -37,6 +37,7 @@
   },
   "categories": [
     "Testing",
+    "AI",
     "Other"
   ],
   "activationEvents": [

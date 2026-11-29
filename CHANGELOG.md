@@ -19,6 +19,9 @@
 - **Snapshot v1.5.0 enhancements & report export:**
   - Snap View now displays an Autopilot outcome banner, `Origin: 🤖 Agent` header badge, `HOLD` / `RELEASE` timeline tags, and a `Source` column (`User`, `⚡ Autopilot`, `🤖 Agent`). Snap Diff notices also include holds and Autopilot runs.
   - **Export Report (MD / HTML)…** (`gg.exportSnapReport`) and **Copy PR Markdown** (`gg.copySnapReportMarkdown`) in the Snaps toolbar, item context menu, and Snap View header.
+- **Run dashboard chart & diagnostics:**
+  - Responsive canvas resizing (`ResizeObserver`) that adapts smoothly when the bottom panel is resized horizontally or vertically, plus `mm:ss` X-axis elapsed-time ticks and vertical gridlines.
+  - Added **Output → Gopher Glide Daemon** channel for shared daemon lifecycle and SSE bridge diagnostics.
 
 ## [3.0.0] - 2026-10-19
 

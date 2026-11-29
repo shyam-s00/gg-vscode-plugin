@@ -22,22 +22,25 @@ Learn more and read the full docs at [gopherglide.dev](https://gopherglide.dev).
 
 ## Features
 
-- **Run `.http` files against a profile** — pick from 21 built-in profiles (flash-sale, soak, chaos, ddos, etc.) or a custom one, with RPS/duration overrides and optional snapshot capture.
-- **Run `.gg.yaml` config files directly** — the config is the single source of truth, no profile picker needed.
-- **Live run dashboard** — status, elapsed time, target/actual RPS, error rate, latency percentiles (p50/p95/p99), an RPS chart, and a stage timeline, updated in real time from `gg`'s headless heartbeat stream.
-- **Live control (`gg` v1.3.0+)** — bias steppers (`-10`, `-5`, `+5`, `+10`, `Reset`) with a badge showing the bias in effect, a **Drop Mark** button for labeled annotations, and a clean **Stop** (with **Force Stop** as a fallback). Bias changes and marks are drawn on the RPS chart and saved in the snapshot. See [Live control](#live-control).
-- **Snapshot workflows** — browse captured snapshots in a tree view, then view endpoint detail, diff two snapshots, run `gg snap assert` as a CI-style gate, or prune old snapshots.
-- **Snapshot view & diff panels** — a split-pane layout with a resizable, searchable endpoint table on the left and a detail pane on the right showing an expandable inferred-schema tree (with per-field type, presence %, and stability) and status-code distribution charts; the view lists the marks and bias changes recorded during the run (with final and peak bias), and the diff panel overlays baseline vs. target with regression/improvement/added/removed indicators per endpoint and per schema field, plus a notice when either run had manual changes. Toggle table columns on/off and the selection is remembered per view.
-- **`.gg.yaml` language support** — schema-driven autocomplete/validation, plus Ctrl+Click navigation from `httpFile:` to the referenced `.http` file.
-- **Scaffolding** — generate a `.gg.yaml` config next to an existing `.http` file, or create a new `.http` test file pre-filled with the profile list.
-- **Auto-managed `gg` binary** — detects, downloads, and updates the `gg` CLI for you, with a status bar indicator and manual override via `gg.binaryPath`.
-- CodeLens, editor title button, and right-click context menu entry points on `.http`/`.rest`/`.gg.yaml` files.
+- **Run `.http` files against a profile** — pick from 21 built-in profiles (flash-sale, soak, chaos, ddos, etc.) or a custom one, with RPS/duration overrides, optional **Autopilot SLO Guard**, and snapshot capture.
+- **Built-in Autopilot (`gg` v1.5.0+)** — launch **Autopilot: Find Ceiling…** from the top of the profile picker (or `gg.runFindCeiling`) to automatically ramp RPS until your p99 / error-rate SLO breaches and confirm the sustainable ceiling, or protect any run with **SLO Guard** (at launch or mid-run via **Guard SLO…**).
+- **Run `.gg.yaml` config files directly** — the config is the single source of truth, with optional SLO Guard and snapshot capture.
+- **Live run dashboard** — status (including final Autopilot outcome), elapsed time, target/actual RPS, error rate, latency percentiles (p50/p95/p99) with rolling 5s window tooltips, a live 1-line **Error Mix** breakdown strip, a responsive RPS chart with `mm:ss` X-axis ticks, and a stage timeline.
+- **Live control (`gg` v1.3.0+ / v1.5.0+)** — bias steppers (`-10`, `-5`, `+5`, `+10`, `Reset`), **Hold RPS** / **Release Hold** (`gg` v1.5.0+), click-time **Drop Mark** (`gg` v1.5.0+), mid-run **Guard SLO…** / **Stop Autopilot**, and a clean **Stop** (with **Force Stop** fallback). See [Live control](#live-control).
+- **AI Agents & MCP integration (`gg` v1.5.0+)** — zero-config GitHub Copilot Agent Mode via VS Code's `McpServerDefinitionProvider`, 1-click **Configure AI Agents…** for Copilot custom agents, `.vscode/mcp.json`, `.mcp.json` (`--attach`), and Claude/Cursor skills, live agent-run adoption (`🤖 STARTED BY AI AGENT`), and opt-in **Allow AI Steer**. See [AI Agents & MCP](#ai-agents--mcp).
+- **Snapshot workflows & report export** — browse captured snapshots in a tree view, view endpoint details, diff two snapshots, export shareable Markdown / HTML reports (`gg.exportSnapReport`) or copy PR-ready Markdown (`gg.copySnapReportMarkdown`), run `gg snap assert` as a CI-style gate, or prune old snapshots.
+- **Snapshot view & diff panels** — split-pane layout with a resizable, searchable endpoint table and an expandable inferred-schema tree + status-code distribution charts. Snap View renders Autopilot outcome banners, `Origin: 🤖 Agent` badges, and a full `MARK` / `BIAS` / `HOLD` / `RELEASE` timeline with source attribution (`User`, `⚡ Autopilot`, `🤖 Agent`); Snap Diff warns when either run had manual steering, holds, or Autopilot.
+- **`.gg.yaml` language support & scaffolding** — schema-driven autocomplete/validation, Ctrl+Click navigation from `httpFile:`, and commands to scaffold `.gg.yaml` or `.http` test files.
+- **Auto-managed `gg` binary** — detects, downloads, and updates the `gg` CLI for you, with a status bar indicator, manual override via `gg.binaryPath`, and automatic MCP binary path syncing on update.
 
 ## Requirements
 
 This extension drives the [`gg` CLI](https://github.com/shyam-s00/gopher-glide). By default it downloads and manages the right binary for your platform automatically on first use — no manual install needed. See [gopherglide.dev](https://gopherglide.dev) for CLI documentation and `.http`/`.gg.yaml` file format details.
 
-**Live control needs `gg` v1.3.0 or newer.** Everything else works with older versions; on an older `gg` the run dashboard simply stays read-only (see [Live control](#live-control)). The auto-managed binary is kept up to date, so most installs get live control without doing anything.
+- **Live control** (bias, marks, clean Stop) requires `gg` **v1.3.0+**.
+- **Built-in Autopilot, Rate Hold, click-time marks, live Error Mix, Snapshot report export, and AI Agents / MCP** require `gg` **v1.5.0+**.
+
+Everything else works with older versions; the extension automatically adapts to the installed `gg` binary and offers 1-click upgrade guidance when a feature needs a newer CLI.
 
 ## Live control
 
@@ -60,6 +63,14 @@ If the `gg` in use is older than v1.3.0, the controls are not shown; a notice sa
 | Picked with *Select Binary Path*, or `gg.installationMode` is `pathOnly` | **Open Settings** — the extension never replaces a binary you chose, so update that `gg` yourself |
 
 The run itself is unaffected: it runs, charts and saves snapshots as before, and **Stop** ends it with a signal (`gg` still writes the snapshot on macOS and Linux).
+
+## AI Agents & MCP
+
+With `gg` v1.5.0+, the extension supervises a shared per-workspace `gg mcp` daemon so AI agents and the VS Code Run panel stay in sync:
+
+- **GitHub Copilot Agent Mode (zero-config):** registered natively via VS Code's `McpServerDefinitionProvider` (`gopherglide.gg`) — Copilot discovers `gg`'s MCP tools automatically with no workspace config edits. Use **Gopher Glide: Configure AI Agents…** (`$(sparkle)` in the Run panel title bar) to also install `.github/agents/gg-{journey,pilot,triage}.agent.md`.
+- **Claude Code, Cursor & Windsurf:** run **Gopher Glide: Configure AI Agents…** to write `.mcp.json` (using `["mcp", "--attach"]`) and `.claude/skills/gg/SKILL.md`, preview changes with `--print`, or repair existing `--attach` entries. When `.mcp.json` or `.vscode/mcp.json` uses `--attach`, the extension automatically starts the shared daemon on workspace open.
+- **Live adoption & safety:** runs started by an AI agent stream straight into the Run panel with a **`🤖 STARTED BY AI AGENT`** badge (or queue safely if you already have a user run live). Enable `gg.daemon.routeUserRuns` to route your own runs through the shared daemon and opt in per run with **Allow AI Steer**. Diagnostics are logged to **Output → Gopher Glide Daemon**.
 
 ## Extension Settings
 
