@@ -183,10 +183,16 @@ export interface RunExitInfo {
   stopRequested: boolean;
 }
 
-/** Emitted by {@link GgRunner} right before a process is spawned. */
+/** Emitted by {@link GgRunner} (or {@link DaemonRunController}) right before a run starts. */
 export interface RunStartingInfo {
   /** The binary as passed to `start()` — an absolute path, or a bare name resolved via PATH. */
   binaryPath: string;
+  /** Initiator of the run (`'user'` default, `'agent'` for adopted AI agent runs). */
+  origin?: 'user' | 'agent';
+  /** True when the run is routed through the shared `gg mcp` daemon. */
+  viaDaemon?: boolean;
+  /** Initial `Allow AI Steer` state for daemon-routed user runs. */
+  allowAgentSteer?: boolean;
 }
 
 export interface AutopilotStartOptions {

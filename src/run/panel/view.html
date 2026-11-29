@@ -9,6 +9,7 @@
   <div class="header">
     <div id="statusDot" class="status-dot"></div>
     <div id="statusText"></div>
+    <span id="agentOriginPill" class="agent-origin-pill" hidden>🤖 STARTED BY AI AGENT</span>
     <div id="profileText"></div>
     <div id="elapsedText"></div>
     <button id="stopBtn">Stop</button>
@@ -50,6 +51,9 @@
       <button id="dropMarkBtn" class="btn-mark" title="Annotate this moment of the run with a label">Drop Mark</button>
       <span id="lastMark" class="last-mark"></span>
     </div>
+    <label id="allowAiSteerLabel" class="ai-steer-toggle" title="Allow connected AI agents to steer this user run via MCP" hidden>
+      <input type="checkbox" id="allowAiSteerCheckbox"> Allow AI Steer
+    </label>
     <div id="controlNote" class="control-note" role="status"></div>
     <div id="v15Hint" class="v15-hint"></div>
   </div>

@@ -8,6 +8,7 @@ import {
   buildWindowTooltips,
   chartPeak,
   computeAxis,
+  computeXAxisTicks,
   formatClock,
   layoutAnnotations,
 } from './runView';
@@ -51,6 +52,10 @@ byId('guardSloBtn').addEventListener('click', () => {
 });
 byId('stopAutopilotBtn').addEventListener('click', () => {
   vscodeApi.postMessage({ command: 'stopAutopilot' });
+});
+byId<HTMLInputElement>('allowAiSteerCheckbox').addEventListener('change', (e) => {
+  const checked = (e.currentTarget as HTMLInputElement).checked;
+  vscodeApi.postMessage({ command: 'setAgentSteer', allow: checked });
 });
 byId('upgradeBtn').addEventListener('click', () => {
   vscodeApi.postMessage({ command: 'upgrade' });
@@ -138,6 +143,7 @@ function drawChart(canvas: HTMLCanvasElement, s: RunPanelState): void {
   const dpr = window.devicePixelRatio || 1;
   const w = canvas.clientWidth;
   const h = canvas.clientHeight;
+  if (w <= 0 || h <= 0) { return; }
   canvas.width = Math.round(w * dpr);
   canvas.height = Math.round(h * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -153,8 +159,9 @@ function drawChart(canvas: HTMLCanvasElement, s: RunPanelState): void {
   const upColor = cssVar('--vscode-charts-green', '#3fb950');
   const downColor = cssVar('--vscode-charts-red', '#f85149');
 
-  const padding = { left: 40, right: 10, top: 10, bottom: 10 };
+  const padding = { left: 44, right: 14, top: 10, bottom: 24 };
   const plotW = w - padding.left - padding.right;
+  if (plotW <= 0) { return; }
 
   ctx.font = '10px sans-serif';
   placedAnnotations = layoutAnnotations({
@@ -169,6 +176,7 @@ function drawChart(canvas: HTMLCanvasElement, s: RunPanelState): void {
   const labelRows = placedAnnotations.marks.reduce((m, p) => Math.max(m, p.row + 1), 0);
   padding.top += labelRows * 12; // headroom for staggered mark labels
   const plotH = h - padding.top - padding.bottom;
+  if (plotH <= 0) { return; }
 
   const peak = chartPeak(s);
   const { visible, xOffset, xMax } = axis;
@@ -176,8 +184,10 @@ function drawChart(canvas: HTMLCanvasElement, s: RunPanelState): void {
   function xPos(elapsedSec: number): number { return padding.left + ((elapsedSec - xOffset) / xMax) * plotW; }
   function yPos(value: number): number { return padding.top + plotH - (Math.min(value, peak) / peak) * plotH; }
 
-  ctx.strokeStyle = 'rgba(128,128,128,0.3)';
+  // Horizontal gridlines + Y-axis RPS labels
+  ctx.strokeStyle = 'rgba(128,128,128,0.28)';
   ctx.fillStyle = axisColor;
+  ctx.textAlign = 'left';
   [0, 0.5, 1].forEach((frac) => {
     const y = padding.top + plotH - frac * plotH;
     ctx.beginPath();
@@ -186,6 +196,29 @@ function drawChart(canvas: HTMLCanvasElement, s: RunPanelState): void {
     ctx.stroke();
     ctx.fillText(Math.round(peak * frac).toString(), 2, y + 3);
   });
+
+  // Vertical gridlines + X-axis elapsed time (mm:ss) ticks
+  const xTicks = computeXAxisTicks(axis, plotW);
+  const axisY = padding.top + plotH;
+  xTicks.forEach((tick) => {
+    const x = padding.left + tick.frac * plotW;
+    ctx.strokeStyle = 'rgba(128,128,128,0.16)';
+    ctx.beginPath();
+    ctx.moveTo(x, padding.top);
+    ctx.lineTo(x, axisY);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(128,128,128,0.45)';
+    ctx.beginPath();
+    ctx.moveTo(x, axisY);
+    ctx.lineTo(x, axisY + 4);
+    ctx.stroke();
+
+    ctx.fillStyle = axisColor;
+    ctx.textAlign = tick.frac <= 0.02 ? 'left' : tick.frac >= 0.98 ? 'right' : 'center';
+    ctx.fillText(tick.label, x, axisY + 14);
+  });
+  ctx.textAlign = 'left';
 
   ctx.setLineDash([4, 4]);
   ctx.strokeStyle = '#888';
@@ -305,6 +338,8 @@ function paintControls(): void {
   stopAutopilotBtn.disabled = !bar.stopAutopilotEnabled;
 
   byId<HTMLButtonElement>('dropMarkBtn').disabled = !bar.markEnabled;
+  byId('allowAiSteerLabel').hidden = !bar.showAllowAiSteer;
+  byId<HTMLInputElement>('allowAiSteerCheckbox').checked = bar.allowAiSteerChecked;
   const lastMark = byId('lastMark');
   lastMark.textContent = bar.lastMarkText;
   lastMark.title = bar.lastMarkTitle;
@@ -325,6 +360,7 @@ function paintControls(): void {
 function render(): void {
   byId('statusDot').className = 'status-dot status-' + state.status;
   byId('statusText').textContent = buildStatusText(state);
+  byId('agentOriginPill').hidden = state.origin !== 'agent';
   byId('profileText').textContent = state.profile ? ('profile: ' + state.profile) : '';
   paintDynamic();
   paintControls();
@@ -378,6 +414,22 @@ byId('rpsChart').addEventListener('mousemove', (e: MouseEvent) => {
   const canvas = e.currentTarget as HTMLCanvasElement;
   canvas.title = annotationAt(placedAnnotations, e.offsetX) ?? '';
 });
+
+// Redraw the canvas crisply whenever the panel is resized horizontally or vertically.
+let resizeRaf: number | undefined;
+const scheduleChartRedraw = (): void => {
+  if (resizeRaf !== undefined) {
+    cancelAnimationFrame(resizeRaf);
+  }
+  resizeRaf = requestAnimationFrame(() => {
+    resizeRaf = undefined;
+    drawChart(byId<HTMLCanvasElement>('rpsChart'), state);
+  });
+};
+if (typeof ResizeObserver !== 'undefined') {
+  new ResizeObserver(scheduleChartRedraw).observe(byId('chartContainer'));
+}
+window.addEventListener('resize', scheduleChartRedraw);
 
 // Keeps the clock and the Stop button's Stopping… → Force Stop flip current between state messages.
 setInterval(() => {

@@ -14,6 +14,7 @@ This extension brings `gg`'s traffic-simulation workflow directly into VS Code:
 - **Native run dashboard** — a dedicated Gopher Glide panel shows a live stage timeline, RPS chart, error rate, and latency percentiles while a simulation runs — no terminal TUI involved.
 - **Live control & built-in Autopilot** — steer a run while it is going: nudge the target rate with bias steppers, pin or release a fixed rate hold (`Hold RPS` / `Release Hold`), drop click-time labeled marks, launch built-in **Autopilot** (**Find Ceiling** & **SLO Guard**), watch live rolling error-mix breakdowns, and stop cleanly so the snapshot is saved. Live control needs `gg` v1.3.0+ and Autopilot / Hold / click-time marks need `gg` v1.5.0+ — see [Live control](#live-control).
 - **Native snapshot workflow** — browse, view, and diff `gg`'s semantic JSON snapshots in an interactive split-pane panel (sortable/searchable endpoint table, expandable inferred-schema tree, status-code distribution charts, Autopilot outcome banners, and marks/bias/hold timelines with source attribution), export Markdown/HTML reports or copy PR-ready Markdown (`gg snap report`), run `gg snap assert` to gate regressions, and prune old snapshots by ID, tag, or age — entirely inside the panel, no terminal involved.
+- **AI Agents & MCP integration (`gg` v1.5.0+)** — native zero-config GitHub Copilot Agent Mode integration (`McpServerDefinitionProvider`), 1-click **Configure AI Agents…** (`gg.configureAiAgents`) for Copilot custom agents (`.github/agents/gg-*.agent.md`), `.vscode/mcp.json`, `.mcp.json` (`--attach`), and Claude/Cursor skills (`.claude/skills/gg/SKILL.md`), plus live agent-run adoption in the Run panel (`🤖 STARTED BY AI AGENT`) and opt-in **Allow AI Steer** on daemon-routed user runs.
 - **Schema-validated config** — JSON Schema completion and validation for `.gg.yaml` files, covering stages, snapshot tuning, and built-in profiles.
 - **Zero manual setup** — the extension downloads and manages the `gg` binary for you, with update checks and diagnostics built into Settings → Gopher Glide.
 
@@ -70,6 +71,12 @@ The run itself is unaffected: it runs, charts and saves snapshots as before, and
 | `gg.defaultProfile` | string | `""` | Profile to pre-select in the Quick Pick (e.g. `flash-sale`). Leave empty to always prompt. |
 | `gg.snapshotsDir` | string | `""` | Override directory for snapshot storage (`--snap-dir`). Leave empty for `gg`'s platform default. |
 | `gg.heartbeatIntervalSeconds` | number | `0` | Heartbeat cadence for headless runs (`--heartbeat-interval`). `0` uses `gg`'s own default (5s). |
+| `gg.daemon.routeUserRuns` | boolean | `false` | Route editor-initiated runs through the shared `gg mcp` daemon (`gg` v1.5.0+) instead of direct stdin mode. |
+| `gg.daemon.startOnOpen` | boolean | `false` | Start the shared `gg mcp` daemon automatically when opening a workspace (`gg` v1.5.0+). |
+| `gg.daemon.maxRps` | number | `1000` | Maximum RPS allowed for daemon-supervised runs (`--max-rps`). |
+| `gg.daemon.maxDuration` | string | `"10m"` | Maximum duration allowed for daemon-supervised runs (`--max-duration`). |
+| `gg.daemon.maxSessions` | number | `2` | Maximum concurrent AI agent sessions (`--max-sessions`). |
+| `gg.daemon.allowHosts` | string[] | `[]` | Restrict daemon targets (`--allow-host`). When empty, literal hosts are auto-scanned from workspace `.http` files. |
 
 ## Commands
 
@@ -88,6 +95,7 @@ The run itself is unaffected: it runs, charts and saves snapshots as before, and
 | `gg.diffSnaps` | Diff Snapshots |
 | `gg.assertSnaps` | Assert Snapshots |
 | `gg.pruneSnaps` | Prune Snapshots |
+| `gg.configureAiAgents` | Configure AI Agents… |
 | `gg.selectBinaryPath` | Select Binary Path |
 | `gg.checkForUpdates` | Check for Updates / Install |
 | `gg.openSettings` | Open Settings |

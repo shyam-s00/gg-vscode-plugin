@@ -7,6 +7,22 @@ import * as vscode from 'vscode';
 
 export type InstallationMode = 'auto' | 'manual' | 'pathOnly';
 
+/** Typed snapshot of all `gg.daemon.*` settings (gg v1.5+ shared MCP daemon). */
+export interface DaemonConfig {
+  /** Route IDE-initiated user runs through the shared `gg mcp` daemon instead of direct stdin mode. */
+  routeUserRuns: boolean;
+  /** Lazily start the shared `gg mcp` daemon when a workspace with `.http` / `.gg.yaml` files opens. */
+  startOnOpen: boolean;
+  /** Highest RPS any daemon-supervised simulation may use (`--max-rps`). */
+  maxRps: number;
+  /** Longest duration any daemon-supervised simulation may run (`--max-duration`). */
+  maxDuration: string;
+  /** Maximum concurrent agent sessions (`--max-sessions`). */
+  maxSessions: number;
+  /** Explicit host/host:port allowlist (`--allow-host`). When empty, auto-scans literal hosts from workspace `.http` files. */
+  allowHosts: string[];
+}
+
 /** Typed snapshot of all gg.* workspace settings. */
 export interface GgConfig {
   /** Absolute path to the gg binary, or '' to auto-resolve. */
@@ -21,6 +37,8 @@ export interface GgConfig {
   snapshotsDir: string;
   /** Heartbeat cadence in seconds for headless runs (--heartbeat-interval), or 0 to use gg's own default (5s). */
   heartbeatIntervalSeconds: number;
+  /** Shared `gg mcp` daemon settings (v1.5+). */
+  daemon: DaemonConfig;
 }
 
 /** Payload delivered to every onDidChangeConfig listener. */
@@ -49,6 +67,10 @@ export const MANAGED_BINARY_PATH_KEY = 'gg.managedBinaryPath';
 /** Read all gg.* settings from VS Code's configuration API. */
 function readConfig(scope?: vscode.Uri): GgConfig {
   const c = vscode.workspace.getConfiguration(SECTION, scope ?? null);
+  const rawAllowHosts = c.get<unknown>('daemon.allowHosts', []);
+  const allowHosts = Array.isArray(rawAllowHosts)
+    ? rawAllowHosts.filter((h): h is string => typeof h === 'string' && h.trim().length > 0).map((h) => h.trim())
+    : [];
   return {
     binaryPath: c.get<string>('binaryPath', '').trim(),
     autoUpdateCheck: c.get<boolean>('autoUpdateCheck', true),
@@ -56,13 +78,21 @@ function readConfig(scope?: vscode.Uri): GgConfig {
     defaultProfile: c.get<string>('defaultProfile', '').trim(),
     snapshotsDir: c.get<string>('snapshotsDir', '').trim(),
     heartbeatIntervalSeconds: c.get<number>('heartbeatIntervalSeconds', 0),
+    daemon: {
+      routeUserRuns: c.get<boolean>('daemon.routeUserRuns', false),
+      startOnOpen: c.get<boolean>('daemon.startOnOpen', false),
+      maxRps: c.get<number>('daemon.maxRps', 1000),
+      maxDuration: c.get<string>('daemon.maxDuration', '10m').trim() || '10m',
+      maxSessions: c.get<number>('daemon.maxSessions', 2),
+      allowHosts,
+    },
   };
 }
 
 /** Returns the keys whose values differ between two config snapshots. */
 function diffConfig(a: GgConfig, b: GgConfig): Array<keyof GgConfig> {
-  return (Object.keys(a) as Array<keyof GgConfig>).filter(
-    (k) => a[k] !== b[k],
+  return (Object.keys(a) as Array<keyof GgConfig>).filter((k) =>
+    k === 'daemon' ? JSON.stringify(a[k]) !== JSON.stringify(b[k]) : a[k] !== b[k],
   );
 }
 

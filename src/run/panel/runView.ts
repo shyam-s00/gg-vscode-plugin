@@ -133,6 +133,9 @@ export interface ControlBarModel {
   autopilotPillText: string;
   guardSloEnabled: boolean;
   stopAutopilotEnabled: boolean;
+  /** Daemon-routed user runs expose an `Allow AI Steer` toggle (default off). */
+  showAllowAiSteer: boolean;
+  allowAiSteerChecked: boolean;
 }
 
 function formatBias(bias: number): string {
@@ -212,6 +215,8 @@ export function buildControlBar(s: RunPanelState): ControlBarModel {
     autopilotPillText,
     guardSloEnabled: hasAutopilot && running && !autopilotActive,
     stopAutopilotEnabled: hasAutopilot && running && autopilotActive,
+    showAllowAiSteer: s.viaDaemon === true && s.origin !== 'agent' && isLive(s),
+    allowAiSteerChecked: s.allowAgentSteer === true,
   };
 }
 
@@ -302,6 +307,45 @@ export function computeAxis(state: Pick<RunPanelState, 'points' | 'totalDuration
   const visible = points.slice(-60);
   const xOffset = visible[0].elapsedSec;
   return { visible, xOffset, xMax: Math.max(1, visible[visible.length - 1].elapsedSec - xOffset), fixed: false };
+}
+
+export interface XAxisTick {
+  elapsedSec: number;
+  label: string;
+  /** Position along the plot width in `[0, 1]`. */
+  frac: number;
+}
+
+const NICE_TIME_STEPS_SEC = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600];
+
+/**
+ * Computes human-friendly `mm:ss` X-axis ticks spaced to avoid label overlap
+ * at the current `plotWidth`.
+ */
+export function computeXAxisTicks(axis: ChartAxis, plotWidth: number): XAxisTick[] {
+  if (plotWidth <= 0 || axis.xMax <= 0) {
+    return [];
+  }
+  const maxTicks = Math.max(2, Math.floor(plotWidth / 75) + 1);
+  const rawStep = axis.xMax / Math.max(1, maxTicks - 1);
+  const step = NICE_TIME_STEPS_SEC.find((s) => s >= rawStep) ?? (Math.ceil(rawStep / 60) * 60);
+
+  const end = axis.xOffset + axis.xMax;
+  const ticks: XAxisTick[] = [];
+  const first = Math.ceil(axis.xOffset / step) * step;
+  for (let t = first; t <= end + 1e-6; t += step) {
+    const clamped = Math.min(end, t);
+    const frac = Math.min(1, Math.max(0, (clamped - axis.xOffset) / axis.xMax));
+    ticks.push({ elapsedSec: clamped, label: formatClock(clamped), frac });
+  }
+
+  if (!ticks.length || ticks[0].frac > 0.12) {
+    ticks.unshift({ elapsedSec: axis.xOffset, label: formatClock(axis.xOffset), frac: 0 });
+  }
+  if (ticks[ticks.length - 1].frac < 0.88) {
+    ticks.push({ elapsedSec: end, label: formatClock(end), frac: 1 });
+  }
+  return ticks;
 }
 
 export interface PlacedMark {

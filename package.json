@@ -2,7 +2,7 @@
   "name": "gg-plugin",
   "displayName": "Gopher Glide",
   "description": "API load testing and regression snapshots from your .http files — steer runs live with bias and marks. A lightweight k6/Gatling/Locust alternative.",
-  "version": "3.0.0",
+  "version": "4.0.0",
   "packageManager": "pnpm@11.4.0",
   "publisher": "gopherglide",
   "license": "MIT",
@@ -27,7 +27,10 @@
     "regression-testing",
     "k6",
     "postman",
-    "gopher-glide"
+    "gopher-glide",
+    "ai",
+    "mcp",
+    "copilot"
   ],
   "engines": {
     "vscode": "^1.120.0"
@@ -135,6 +138,18 @@
         "category": "gg",
         "title": "Prune Snapshots",
         "icon": "$(trash)"
+      },
+      {
+        "command": "gg.configureAiAgents",
+        "category": "gg",
+        "title": "Configure AI Agents…",
+        "icon": "$(sparkle)"
+      }
+    ],
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "gopherglide.gg",
+        "label": "Gopher Glide (gg)"
       }
     ],
     "submenus": [
@@ -167,6 +182,11 @@
         }
       ],
       "view/title": [
+        {
+          "command": "gg.configureAiAgents",
+          "when": "view == gg.runView",
+          "group": "navigation@1"
+        },
         {
           "command": "gg.refreshSnaps",
           "when": "view == gg.snapView",
@@ -325,6 +345,41 @@
           "default": 0,
           "minimum": 0,
           "markdownDescription": "Heartbeat cadence in seconds for headless runs (passed as `--heartbeat-interval`). `0` uses gg's own default (5s)."
+        },
+        "gg.daemon.routeUserRuns": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Route editor-initiated runs through the shared `gg mcp` daemon (`gg` v1.5.0+) instead of direct stdin mode. Enables **Allow AI Steer** on user runs."
+        },
+        "gg.daemon.startOnOpen": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Start the shared `gg mcp` daemon automatically when opening a workspace containing `.http` or `.gg.yaml` files (`gg` v1.5.0+)."
+        },
+        "gg.daemon.maxRps": {
+          "type": "number",
+          "default": 1000,
+          "minimum": 1,
+          "markdownDescription": "Highest RPS any simulation started through the shared `gg mcp` daemon may use (`--max-rps`)."
+        },
+        "gg.daemon.maxDuration": {
+          "type": "string",
+          "default": "10m",
+          "markdownDescription": "Longest duration any simulation started through the shared `gg mcp` daemon may run (`--max-duration`)."
+        },
+        "gg.daemon.maxSessions": {
+          "type": "number",
+          "default": 2,
+          "minimum": 1,
+          "markdownDescription": "Maximum number of concurrent AI-agent simulations allowed by the shared `gg mcp` daemon (`--max-sessions`)."
+        },
+        "gg.daemon.allowHosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "markdownDescription": "Restrict daemon targets to these `host` or `host:port` entries (`--allow-host`). When empty, literal hosts are auto-scanned from workspace `.http` files (falling back to unrestricted if none or templated)."
         }
       }
     }

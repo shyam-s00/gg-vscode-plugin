@@ -4,9 +4,9 @@ import { getNonce, readTemplate, resolveAssetUris } from '../../webview/webviewA
 import type { UpgradeAction } from '../../installer/binarySource';
 import type { GgVersion } from '../../installer/version';
 import { isCommandError } from '../runner';
+import type { RunController } from '../runController';
 import type {
   ControlCommandFailure,
-  GgRunner,
   HeartbeatErrorMix,
   HeartbeatPayload,
   HeartbeatStageInfo,
@@ -117,6 +117,14 @@ export interface RunPanelState {
   ceilingRps?: number;
   windowHealth?: HeartbeatWindowHealth;
   errorMix?: HeartbeatErrorMix;
+
+  // ── Shared Daemon & AI Agent Bridge (gg v1.5+) ────────────────────────────
+  /** `'agent'` when adopted from an AI agent run on the shared daemon. */
+  origin?: 'user' | 'agent';
+  /** True when the run is routed through the shared `gg mcp` daemon. */
+  viaDaemon?: boolean;
+  /** Whether AI agents are allowed to steer this daemon-routed user run (default false). */
+  allowAgentSteer?: boolean;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -160,6 +168,9 @@ export function applyHeartbeat(state: RunPanelState, payload: HeartbeatPayload, 
         // Not part of the run itself — survives the reset.
         installedVersion: state.installedVersion,
         upgradeAction: state.upgradeAction,
+        origin: state.origin,
+        viaDaemon: state.viaDaemon,
+        allowAgentSteer: state.allowAgentSteer,
         status: 'running',
         profile: payload.profile,
         message: payload.message,
@@ -383,8 +394,19 @@ export function applyExit(state: RunPanelState, info: RunExitInfo): RunPanelStat
  * A new run is about to spawn: replace the binary-specific info (it may be a
  * different binary than last time). Everything else stays until `started` resets it.
  */
-export function applyRunStarting(state: RunPanelState, upgradeAction?: UpgradeAction): RunPanelState {
-  return { ...state, installedVersion: undefined, upgradeAction };
+export function applyRunStarting(
+  state: RunPanelState,
+  upgradeAction?: UpgradeAction,
+  meta?: Pick<RunStartingInfo, 'origin' | 'viaDaemon' | 'allowAgentSteer'>,
+): RunPanelState {
+  return {
+    ...state,
+    installedVersion: undefined,
+    upgradeAction,
+    ...(meta?.origin !== undefined ? { origin: meta.origin } : { origin: undefined }),
+    ...(meta?.viaDaemon !== undefined ? { viaDaemon: meta.viaDaemon } : { viaDaemon: undefined }),
+    ...(meta?.allowAgentSteer !== undefined ? { allowAgentSteer: meta.allowAgentSteer } : { allowAgentSteer: undefined }),
+  };
 }
 
 /** Records the (display-only) version of the binary behind the current run. */
@@ -530,7 +552,7 @@ export class RunPanel implements vscode.Disposable, vscode.WebviewViewProvider {
   private _runSeq = 0;
 
   constructor(
-    private readonly runner: GgRunner,
+    private readonly runner: RunController,
     private readonly extensionUri: vscode.Uri,
     private readonly options: RunPanelOptions = {},
   ) {
@@ -622,6 +644,16 @@ export class RunPanel implements vscode.Disposable, vscode.WebviewViewProvider {
         this.runner.sendAutopilotStop();
         return;
 
+      case 'setAgentSteer': {
+        const allow = (msg as { allow?: unknown }).allow;
+        if (typeof allow === 'boolean' && this._state.viaDaemon && this._state.origin !== 'agent') {
+          this._state = { ...this._state, allowAgentSteer: allow };
+          this.runner.setAgentSteer?.(allow);
+          this._postState();
+        }
+        return;
+      }
+
       case 'upgrade':
         await this._runUpgradeAction();
         return;
@@ -708,7 +740,11 @@ export class RunPanel implements vscode.Disposable, vscode.WebviewViewProvider {
     } catch {
       upgradeAction = undefined; // display-only; never let it affect the run
     }
-    this._state = applyRunStarting(this._state, upgradeAction);
+    this._state = applyRunStarting(this._state, upgradeAction, {
+      origin: info.origin,
+      viaDaemon: info.viaDaemon,
+      allowAgentSteer: info.allowAgentSteer,
+    });
     if (!this.options.resolveVersion) {
       return;
     }

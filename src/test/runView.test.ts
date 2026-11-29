@@ -11,6 +11,7 @@ import {
   buildWindowTooltips,
   chartPeak,
   computeAxis,
+  computeXAxisTicks,
   formatClock,
   layoutAnnotations,
 } from '../run/panel/runView';
@@ -193,6 +194,23 @@ suite('control bar', () => {
       assert.strictEqual(m.guardSloEnabled, true);
       assert.strictEqual(m.stopAutopilotEnabled, false);
     });
+
+    test('Allow AI Steer toggle appears only on live daemon-routed user runs', () => {
+      const direct = buildControlBar(st({ status: 'running', capabilities: ALL_V15, viaDaemon: false, origin: 'user' }));
+      assert.strictEqual(direct.showAllowAiSteer, false);
+
+      const agent = buildControlBar(st({ status: 'running', capabilities: ALL_V15, viaDaemon: true, origin: 'agent' }));
+      assert.strictEqual(agent.showAllowAiSteer, false);
+
+      const daemonUser = buildControlBar(st({ status: 'running', capabilities: ALL_V15, viaDaemon: true, origin: 'user', allowAgentSteer: false }));
+      assert.deepStrictEqual([daemonUser.showAllowAiSteer, daemonUser.allowAiSteerChecked], [true, false]);
+
+      const enabled = buildControlBar(st({ status: 'running', capabilities: ALL_V15, viaDaemon: true, origin: 'user', allowAgentSteer: true }));
+      assert.deepStrictEqual([enabled.showAllowAiSteer, enabled.allowAiSteerChecked], [true, true]);
+
+      const finished = buildControlBar(st({ status: 'finished', capabilities: ALL_V15, viaDaemon: true, origin: 'user', allowAgentSteer: true }));
+      assert.strictEqual(finished.showAllowAiSteer, false);
+    });
   });
 
   suite('errorMixStrip & window tooltips', () => {
@@ -304,6 +322,18 @@ suite('chart axis', () => {
   test('no samples, no axis; a single sample still has a non-zero span', () => {
     assert.strictEqual(computeAxis({ points: [], totalDurationSec: undefined }), undefined);
     assert.strictEqual(computeAxis({ points: [pt(3, 1, 1)], totalDurationSec: undefined })?.xMax, 1);
+  });
+
+  test('computeXAxisTicks produces spaced mm:ss ticks scaled to plotWidth', () => {
+    const axis = { visible: [], xOffset: 0, xMax: 60, fixed: true };
+    const wide = computeXAxisTicks(axis, 600);
+    assert.ok(wide.length >= 4 && wide.length <= 9, `got ${wide.length} ticks`);
+    assert.strictEqual(wide[0].label, '00:00');
+    assert.strictEqual(wide[wide.length - 1].label, '01:00');
+
+    const narrow = computeXAxisTicks(axis, 150);
+    assert.ok(narrow.length <= 4, `narrow plot should have fewer ticks, got ${narrow.length}`);
+    assert.deepStrictEqual(computeXAxisTicks(axis, 0), []);
   });
 });
 

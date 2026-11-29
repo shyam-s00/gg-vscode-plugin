@@ -7,6 +7,14 @@ import { findSiblingConfig, isGgConfigFile, parseGgConfig } from './config/confi
 import { HTTP_FILE_EXTENSIONS } from './http/httpParser';
 import type { Installer } from './installer/installer';
 import { GgVersion, supportsV15 } from './installer/version';
+import type { DaemonRunController } from './mcp/daemonRunController';
+import type { DaemonStartOptions } from './mcp/daemonService';
+import {
+  buildConfigStartRequest,
+  buildFindCeilingStartRequest,
+  buildProfileStartRequest,
+  type PluginStartRequest,
+} from './mcp/startRequest';
 import { BUILT_IN_PROFILES, byCategory, GgProfile, loadCustomProfiles } from './profiles/profileCatalog';
 import {
   appendSloGuardArgs,
@@ -45,6 +53,8 @@ export class RunCommands implements vscode.Disposable {
     private readonly configMgr: ConfigManager,
     private readonly installer: Installer,
     private readonly runner: GgRunner,
+    private readonly daemonController?: DaemonRunController,
+    private readonly resolveDaemonOptions?: (binPath: string, targetPath?: string) => Promise<DaemonStartOptions | undefined>,
   ) {
     this._output = vscode.window.createOutputChannel('Gopher Glide');
 
@@ -76,7 +86,7 @@ export class RunCommands implements vscode.Disposable {
     if (!prepared) {
       return;
     }
-    this._runHeadless(prepared.binPath, prepared.args);
+    await this._launchRun(prepared.binPath, prepared.args, prepared.daemonRequest, prepared.targetPath);
   }
 
   private async _cmdCopyCommand(uri?: vscode.Uri): Promise<void> {
@@ -101,11 +111,11 @@ export class RunCommands implements vscode.Disposable {
       return;
     }
 
-    const args = await this._promptAndBuildFindCeilingArgs(httpFile);
-    if (!args) {
+    const built = await this._promptAndBuildFindCeilingArgs(httpFile);
+    if (!built) {
       return;
     }
-    this._runHeadless(binPath, args);
+    await this._launchRun(binPath, built.args, built.daemonRequest, httpFile);
   }
 
   /**
@@ -133,7 +143,9 @@ export class RunCommands implements vscode.Disposable {
     return false;
   }
 
-  private async _prepareProfileRun(uri?: vscode.Uri): Promise<{ binPath: string; args: string[] } | undefined> {
+  private async _prepareProfileRun(
+    uri?: vscode.Uri,
+  ): Promise<{ binPath: string; args: string[]; daemonRequest?: PluginStartRequest; targetPath: string } | undefined> {
     const httpFile = this._resolveHttpFileTarget(uri);
     if (!httpFile) {
       vscode.window.showErrorMessage('Gopher Glide: Open or select a .http file to run.');
@@ -158,8 +170,8 @@ export class RunCommands implements vscode.Disposable {
       if (!(await this.ensureMinVersion(GgVersion.MIN_V15_VERSION, 'Autopilot: Find Ceiling', binPath))) {
         return undefined;
       }
-      const args = await this._promptAndBuildFindCeilingArgs(httpFile);
-      return args ? { binPath, args } : undefined;
+      const built = await this._promptAndBuildFindCeilingArgs(httpFile);
+      return built ? { binPath, args: built.args, daemonRequest: built.daemonRequest, targetPath: httpFile } : undefined;
     }
 
     const { profile } = selection;
@@ -191,22 +203,26 @@ export class RunCommands implements vscode.Disposable {
 
     await this.context.workspaceState.update(LAST_PROFILE_KEY, profile.name);
 
-    let args = buildProfileRunArgs({
+    const profileOpts = {
       profileName: profile.name,
       httpFilePath: httpFile,
       peakRps: rpsResult.value,
       duration: durationResult.value,
       snap,
       heartbeatIntervalSeconds: this.configMgr.config.heartbeatIntervalSeconds,
-    });
+    };
+    let args = buildProfileRunArgs(profileOpts);
     if (sloGuard) {
       args = appendSloGuardArgs(args, sloGuard);
     }
+    const daemonRequest = buildProfileStartRequest({ ...profileOpts, sloGuard });
 
-    return { binPath, args };
+    return { binPath, args, daemonRequest, targetPath: httpFile };
   }
 
-  private async _promptAndBuildFindCeilingArgs(httpFilePath: string): Promise<string[] | undefined> {
+  private async _promptAndBuildFindCeilingArgs(
+    httpFilePath: string,
+  ): Promise<{ args: string[]; daemonRequest: PluginStartRequest } | undefined> {
     const startRps = await promptPositiveInt('Autopilot Find Ceiling: Start RPS', 'Initial RPS to hold', '20');
     if (startRps === undefined) {
       return undefined;
@@ -239,7 +255,7 @@ export class RunCommands implements vscode.Disposable {
     if (!snap) {
       return undefined;
     }
-    return buildFindCeilingArgs({
+    const opts = {
       httpFilePath,
       startRps,
       maxRps,
@@ -248,7 +264,11 @@ export class RunCommands implements vscode.Disposable {
       maxDuration: maxDuration.trim(),
       snap,
       heartbeatIntervalSeconds: this.configMgr.config.heartbeatIntervalSeconds,
-    });
+    };
+    return {
+      args: buildFindCeilingArgs(opts),
+      daemonRequest: buildFindCeilingStartRequest(opts),
+    };
   }
 
   // ── gg.runConfig — config-driven run for a .gg.yaml (or .http w/ sibling) ──
@@ -280,16 +300,18 @@ export class RunCommands implements vscode.Disposable {
       return;
     }
 
-    let args = buildConfigRunArgs({
+    const configOpts = {
       configPath,
       snap,
       heartbeatIntervalSeconds: this.configMgr.config.heartbeatIntervalSeconds,
-    });
+    };
+    let args = buildConfigRunArgs(configOpts);
     if (sloGuard) {
       args = appendSloGuardArgs(args, sloGuard);
     }
+    const daemonRequest = buildConfigStartRequest({ ...configOpts, sloGuard });
 
-    this._runHeadless(binPath, args);
+    await this._launchRun(binPath, args, daemonRequest, configPath);
   }
 
   // ── Context keys (gate the gg.runConfig context-menu entry) ───────────────
@@ -340,9 +362,40 @@ export class RunCommands implements vscode.Disposable {
 
   // ── Execution ──────────────────────────────────────────────────────────────
 
+  private async _launchRun(
+    binPath: string,
+    args: string[],
+    daemonRequest?: PluginStartRequest,
+    targetPath?: string,
+  ): Promise<void> {
+    if (
+      daemonRequest
+      && this.daemonController
+      && this.resolveDaemonOptions
+      && this.configMgr.config.daemon.routeUserRuns
+    ) {
+      const installed = await this.installer.getInstalledGgVersion(binPath);
+      if (supportsV15(installed)) {
+        const daemonOpts = await this.resolveDaemonOptions(binPath, targetPath);
+        if (daemonOpts) {
+          this._output.appendLine(`$ [gg mcp daemon] POST /plugin/start ${JSON.stringify(daemonRequest)}`);
+          await this.daemonController.startViaDaemon(daemonRequest, daemonOpts, () => {
+            this._runHeadless(binPath, args);
+          });
+          return;
+        }
+      }
+    }
+    this._runHeadless(binPath, args);
+  }
+
   private _runHeadless(binPath: string, args: string[]): void {
     this._output.appendLine(`$ ${binPath} ${args.join(' ')}`);
-    this.runner.start(binPath, args);
+    if (this.daemonController) {
+      this.daemonController.startDirect(binPath, args);
+    } else {
+      this.runner.start(binPath, args);
+    }
   }
 }
 

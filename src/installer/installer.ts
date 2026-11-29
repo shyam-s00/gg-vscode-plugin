@@ -190,6 +190,9 @@ export class Installer implements vscode.Disposable {
   private readonly _storageBinPath: string;
   /** Caches `gg --version` per binary (by path + mtime + size). */
   private readonly _versionProbe = new GgVersionProbe();
+  private readonly _onDidInstallBinary = new vscode.EventEmitter<string>();
+  /** Fires with the new managed binary path after a successful install or update. */
+  readonly onDidInstallBinary = this._onDidInstallBinary.event;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -423,6 +426,7 @@ export class Installer implements vscode.Disposable {
       await fs.promises.unlink(archivePath).catch(() => undefined); // clean up archive
       await this._makeExecutable(this._storageBinPath);
       await this._persistStoragePath();
+      this._onDidInstallBinary.fire(this._storageBinPath);
 
       vscode.window.showInformationMessage(
         `Gopher Glide: gg ${resolvedRelease.tag_name} installed successfully! 🚀`,
